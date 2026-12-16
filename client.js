@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@local/dsh-prompt-optimizer',
+  id: '@ashe1y/dsh-prompt-optimizer',
   factory(require) {
     const React = require('react')
     const { createPortal } = require('react-dom')
@@ -133,9 +133,9 @@ window.__ModuleLoader__.load({
     // A direct, strict-shaped descriptor: the Host Gateway supplies SRC method
     // metadata, so the browser bundle needs no generated schema or extra import.
     const contribution = {
-      package: '@local/dsh-prompt-optimizer',
+      package: '@ashe1y/dsh-prompt-optimizer',
       descriptors: [{
-        id: '@local/dsh-prompt-optimizer#promptOptimizer/optimize',
+        id: '@ashe1y/dsh-prompt-optimizer#promptOptimizer/optimize',
         service: 'promptOptimizer',
         namespace: 'promptOptimizer',
         method: 'optimize',

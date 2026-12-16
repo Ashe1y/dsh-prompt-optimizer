@@ -1,10 +1,17 @@
 {
-  "name": "@local/dsh-prompt-optimizer",
+  "name": "@ashe1y/dsh-prompt-optimizer",
   "version": "1.0.0",
-  "private": true,
   "description": "Optimize the current composer prompt with the selected model, then replace the draft in place.",
   "license": "MIT",
   "type": "module",
+  "homepage": "https://github.com/Ashe1y/dsh-prompt-optimizer#readme",
+  "bugs": {
+    "url": "https://github.com/Ashe1y/dsh-prompt-optimizer/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ashe1y/dsh-prompt-optimizer.git"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
