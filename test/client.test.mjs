@@ -158,7 +158,28 @@ async function createClientHarness(options = {}) {
   let nextTimerId = 1
   let now = 0
   const storage = new Map()
+  const menuRegistrations = []
+  const openedMenus = []
+  const slotRegistrations = []
   for (const [key, value] of Object.entries(options.storage ?? {})) storage.set(key, value)
+  const contextMenus = options.contextMenus ?? {
+    register(contribution) {
+      menuRegistrations.push(contribution)
+      return () => {}
+    },
+    open(target, point) {
+      openedMenus.push({ target, point })
+    },
+    close() {},
+  }
+  const services = { contextMenus, ...(options.services ?? {}) }
+  const windowBase = {
+    localStorage: {
+      getItem(key) { return storage.has(key) ? storage.get(key) : null },
+      setItem(key, value) { storage.set(key, String(value)) },
+    },
+    __ModuleLoader__: { load(definition) { sandbox.plugin = definition.factory(require) } },
+  }
   const sandbox = {
     AbortController,
     AbortSignal,
@@ -172,14 +193,9 @@ async function createClientHarness(options = {}) {
       timers.set(id, { at: now + Number(delay), callback })
       return id
     },
-    window: {
-      localStorage: {
-        getItem(key) { return storage.has(key) ? storage.get(key) : null },
-        setItem(key, value) { storage.set(key, String(value)) },
-      },
-      __ModuleLoader__: { load(definition) { sandbox.plugin = definition.factory(require) } },
-    },
+    window: Object.assign(windowBase, options.window ?? {}),
   }
+  if (options.document !== undefined) sandbox.document = options.document
   const require = (name) => {
     if (name === 'react') return react.React
     if (name === 'react-dom') return { createPortal: value => value }
@@ -191,12 +207,13 @@ async function createClientHarness(options = {}) {
   let OptimizePromptButton
   const scope = {
     effect(effect) { effect() },
-    get() { return undefined },
+    get(name) { return services[name] },
     locale: { register() {}, bind() { return key => key } },
     remote: { promptOptimizer: { optimize: async () => assert.fail('unexpected remote call') } },
     slots: {
       inject(_name, callback) { callback() },
       register(entry, component) {
+        slotRegistrations.push({ entry, component })
         if (entry.name === 'conversation.input.activity') OptimizePromptButton = component
         return () => {}
       },
@@ -214,6 +231,12 @@ async function createClientHarness(options = {}) {
     },
     unmount: react.unmount,
     getTree: react.getTree,
+    scope,
+    services,
+    contextMenus,
+    menuRegistrations,
+    openedMenus,
+    slotRegistrations,
     tick(ms) {
       const target = now + ms
       while (true) {
@@ -742,4 +765,396 @@ test('optimizations in different conversations stay isolated and both finish', a
   await settle()
   assert.equal(first.state.draft, '第一个优化结果')
   assert.equal(findElement(harness.getTree(), byClass('dsh-prompt-optimizer-feedback')).props['data-level'], 'success')
+})
+
+function createSelectionSession(optimize, options = {}) {
+  const draft = options.draft ?? '请帮我写一份周报，并列出下周计划。'
+  const state = {
+    draft,
+    draftRev: options.draftRev ?? 7,
+    phase: 'plain',
+    attachmentIds: [],
+    occurrences: [],
+  }
+  let selection = options.selection ?? null
+  const calls = { insertText: [], setDraft: [] }
+  const inputActions = {
+    captureInsertion() {
+      if (selection === null) return { start: state.draft.length, end: state.draft.length, draftRev: state.draftRev }
+      return { start: selection.start, end: selection.end, draftRev: state.draftRev }
+    },
+    insertText(text, span) {
+      calls.insertText.push({ text, span })
+      if (span.draftRev !== state.draftRev) return false
+      state.draft = state.draft.slice(0, span.start) + text + state.draft.slice(span.end)
+      state.draftRev += 1
+      return true
+    },
+    setDraft(value) {
+      calls.setDraft.push(value)
+      state.draft = value
+      state.draftRev += 1
+    },
+  }
+  return {
+    state,
+    calls,
+    inputActions,
+    setSelection(start, end) { selection = { start, end } },
+    clearSelection() { selection = null },
+    props: {
+      ...createProps(optimize),
+      sessionId: options.sessionId ?? 'session-1',
+      inputActions,
+      useInput: selector => selector(state),
+    },
+  }
+}
+
+function selectionTarget(session, overrides = {}) {
+  const { state } = session
+  const selection = session.inputActions.captureInsertion()
+  return {
+    sessionId: 'session-1',
+    hasSelection: selection.end > selection.start,
+    selection: selection.end > selection.start
+      ? {
+        start: selection.start,
+        end: selection.end,
+        text: state.draft.slice(selection.start, selection.end),
+        draftRev: selection.draftRev,
+        detect: true,
+      }
+      : null,
+    ...overrides,
+  }
+}
+
+test('clicking the logo with a composer selection optimizes and replaces only the selected text', async () => {
+  const harness = await createClientHarness()
+  const draft = '请帮我写一份周报，并列出下周计划。'
+  const selected = '写一份周报'
+  const start = draft.indexOf(selected)
+  const end = start + selected.length
+  const requests = []
+  const session = createSelectionSession(async (request) => {
+    requests.push(request)
+    return { ok: true, value: { ok: true, text: '写一份条理清晰的周报' } }
+  }, { draft, selection: { start, end } })
+  harness.mount(session.props)
+
+  await findElement(harness.getTree(), byClass('dsh-prompt-optimizer-button')).props.onClick()
+  await settle()
+
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].text, selected, 'only the selected text is sent to the optimization model')
+  assert.equal(session.calls.insertText.length, 1)
+  assert.deepEqual({ ...session.calls.insertText[0].span }, { start, end, draftRev: 7 })
+  assert.equal(session.state.draft, '请帮我写一份条理清晰的周报，并列出下周计划。')
+  assert.equal(session.calls.setDraft.length, 0, 'the rest of the draft must be left untouched')
+  const feedback = findElement(harness.getTree(), byClass('dsh-prompt-optimizer-feedback'))
+  assert.equal(feedback.props.children, 'successSelection')
+})
+
+test('clicking the logo without a selection keeps the original whole-draft behavior', async () => {
+  const harness = await createClientHarness()
+  const draft = '请帮我写一份周报，并列出下周计划。'
+  const requests = []
+  const session = createSelectionSession(async (request) => {
+    requests.push(request)
+    return { ok: true, value: { ok: true, text: '整段优化后的提示词' } }
+  }, { draft })
+  harness.mount(session.props)
+
+  await findElement(harness.getTree(), byClass('dsh-prompt-optimizer-button')).props.onClick()
+  await settle()
+
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].text, draft)
+  assert.equal(session.state.draft, '整段优化后的提示词')
+  assert.equal(session.calls.setDraft.length, 1)
+  assert.equal(session.calls.insertText.length, 0)
+  assert.equal(findElement(harness.getTree(), byClass('dsh-prompt-optimizer-feedback')).props.children, 'success')
+})
+
+test('the selection context-menu contribution is disabled without a selection and runs the selection entry with one', async () => {
+  const harness = await createClientHarness()
+  const contribution = harness.menuRegistrations.find(entry => entry.target === 'promptOptimizer.selection')
+  assert.ok(contribution, 'the 划词优化 contribution is registered for composer selections')
+
+  const disabledActions = contribution.resolve({ sessionId: 'session-1', hasSelection: false, selection: null }, new AbortController().signal)
+  const disabledOptimize = disabledActions.find(action => action.id === 'optimizeSelection')
+  assert.ok(disabledOptimize)
+  assert.equal(disabledOptimize.label, 'selectionAction')
+  assert.equal(disabledOptimize.disabled, true, 'the menu item must be disabled without a text selection')
+
+  const draft = '请帮我写一份周报，并列出下周计划。'
+  const selected = '写一份周报'
+  const start = draft.indexOf(selected)
+  const end = start + selected.length
+  const requests = []
+  const session = createSelectionSession(async (request) => {
+    requests.push(request)
+    return { ok: true, value: { ok: true, text: '写一份条理清晰的周报' } }
+  }, { draft, selection: { start, end } })
+  harness.mount(session.props)
+
+  const target = selectionTarget(session)
+  const enabledActions = contribution.resolve(target, new AbortController().signal)
+  const enabledOptimize = enabledActions.find(action => action.id === 'optimizeSelection')
+  assert.equal(enabledOptimize.disabled, false)
+  enabledOptimize.run()
+  await settle()
+
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].text, selected)
+  assert.equal(session.state.draft, '请帮我写一份条理清晰的周报，并列出下周计划。')
+  assert.equal(findElement(harness.getTree(), byClass('dsh-prompt-optimizer-feedback')).props.children, 'successSelection')
+  harness.unmount()
+})
+
+test('right-clicking the composer opens the selection menu with enabled and disabled states', async () => {
+  const listeners = new Map()
+  const fakeDocument = {
+    addEventListener(type, listener, capture) {
+      const key = `${type}:${capture === true ? 'capture' : 'bubble'}`
+      if (!listeners.has(key)) listeners.set(key, [])
+      listeners.get(key).push(listener)
+    },
+    removeEventListener(type, listener, capture) {
+      const key = `${type}:${capture === true ? 'capture' : 'bubble'}`
+      const list = listeners.get(key) ?? []
+      const index = list.indexOf(listener)
+      if (index !== -1) list.splice(index, 1)
+    },
+    dispatch(type, event) {
+      for (const listener of [...(listeners.get(`${type}:capture`) ?? [])]) listener(event)
+    },
+    queryCommandEnabled() { return true },
+  }
+  const harness = await createClientHarness({ document: fakeDocument })
+  const draft = '请帮我写一份周报，并列出下周计划。'
+  const selected = '写一份周报'
+  const start = draft.indexOf(selected)
+  const end = start + selected.length
+  const session = createSelectionSession(async () => ({ ok: true, value: { ok: true, text: 'better' } }), {
+    draft, selection: { start, end },
+  })
+  harness.mount({ ...session.props, contextMenus: harness.contextMenus })
+
+  const composer = {
+    closest(selector) { return selector === '[data-composer-input]' ? composer : null },
+    getBoundingClientRect() { return { left: 100, top: 200, right: 500, bottom: 240, width: 400, height: 40 } },
+    isContentEditable: true,
+  }
+  const makeEvent = (target) => ({
+    target, clientX: 180, clientY: 220, defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true },
+  })
+
+  const outside = makeEvent({ closest() { return null } })
+  fakeDocument.dispatch('contextmenu', outside)
+  assert.equal(outside.defaultPrevented, false, 'context menus outside the composer are left alone')
+  assert.equal(harness.openedMenus.length, 0)
+
+  const event = makeEvent(composer)
+  fakeDocument.dispatch('contextmenu', event)
+  assert.equal(event.defaultPrevented, true, 'the native composer menu is replaced by the shared one')
+  assert.equal(harness.openedMenus.length, 1)
+  assert.equal(harness.openedMenus[0].target.kind, 'promptOptimizer.selection')
+  assert.equal(harness.openedMenus[0].target.value.sessionId, 'session-1')
+  assert.equal(harness.openedMenus[0].target.value.hasSelection, true)
+  assert.equal(harness.openedMenus[0].target.value.selection.text, selected)
+  assert.equal(harness.openedMenus[0].target.value.editable, true)
+  assert.deepEqual({ ...harness.openedMenus[0].target.value.editFlags }, {
+    undo: true, redo: true, cut: true, copy: true, paste: true, selectAll: true,
+  })
+  assert.deepEqual({ ...harness.openedMenus[0].point }, { x: 180, y: 220 })
+
+  session.clearSelection()
+  const noSelectionEvent = makeEvent(composer)
+  fakeDocument.dispatch('contextmenu', noSelectionEvent)
+  assert.equal(noSelectionEvent.defaultPrevented, true)
+  assert.equal(harness.openedMenus.length, 2)
+  assert.equal(harness.openedMenus[1].target.value.hasSelection, false)
+  assert.equal(harness.openedMenus[1].target.value.selection, null)
+  assert.deepEqual({ ...harness.openedMenus[1].target.value.editFlags }, {
+    undo: true, redo: true, cut: false, copy: false, paste: true, selectAll: true,
+  })
+
+  const contribution = harness.menuRegistrations.find(entry => entry.target === 'promptOptimizer.selection')
+  const actions = contribution.resolve(harness.openedMenus[1].target.value, new AbortController().signal)
+  assert.equal(actions.find(action => action.id === 'optimizeSelection').disabled, true)
+})
+
+test('the composer context menu keeps every original editing item before 划词优化', async () => {
+  const harness = await createClientHarness()
+  const contribution = harness.menuRegistrations.find(entry => entry.target === 'promptOptimizer.selection')
+  const actions = contribution.resolve({
+    sessionId: 'session-1',
+    hasSelection: true,
+    selection: { start: 0, end: 2, text: '文本', draftRev: 1, detect: true },
+    editable: true,
+    editFlags: { undo: true, redo: false, cut: true, copy: true, paste: true, selectAll: true },
+  }, new AbortController().signal)
+  assert.equal(actions.map(action => action.id).join(','), [
+    'undo', 'redo', 'cut', 'copy', 'paste', 'selectAll', 'optimizeSelection',
+  ].join(','))
+  assert.equal(actions.map(action => action.label).join(','), [
+    'menuUndo', 'menuRedo', 'menuCut', 'menuCopy', 'menuPaste', 'menuSelectAll', 'selectionAction',
+  ].join(','))
+  assert.equal(actions.map(action => action.disabled).join(','), 'false,true,false,false,false,false,false')
+  assert.equal(actions[2].separatorBefore, true, 'the cut group keeps its separator')
+  assert.equal(actions[5].separatorBefore, true, 'the select-all group keeps its separator')
+  assert.equal(actions[6].separatorBefore, true, '划词优化 is appended after the original groups')
+})
+
+test('the restored composer editing actions are safe when no browser DOM is present', async () => {
+  const harness = await createClientHarness()
+  const contribution = harness.menuRegistrations.find(entry => entry.target === 'promptOptimizer.selection')
+  const actions = contribution.resolve({
+    sessionId: 'session-1',
+    hasSelection: true,
+    selection: { start: 0, end: 2, text: '文本', draftRev: 1, detect: true },
+    editable: true,
+    editFlags: { undo: true, redo: true, cut: true, copy: true, paste: true, selectAll: true },
+  }, new AbortController().signal)
+  for (const action of actions.slice(0, 6)) await action.run()
+})
+
+test('restored composer editing actions refocus the composer and run the original editing commands', async () => {
+  const exec = []
+  let focused = 0
+  const fakeInput = { focus() { focused += 1 }, actions: { insertText() { return true }, captureInsertion() { return null } } }
+  const harness = await createClientHarness({
+    document: {
+      execCommand(command) { exec.push(command); return true },
+      querySelector() { return null },
+    },
+    services: {
+      sessions: { binding() { return { ctx: {} } } },
+      conversation: { input: { for() { return fakeInput } } },
+    },
+  })
+  const contribution = harness.menuRegistrations.find(entry => entry.target === 'promptOptimizer.selection')
+  const actions = contribution.resolve({
+    sessionId: 'session-1',
+    hasSelection: true,
+    selection: { start: 0, end: 2, text: '文本', draftRev: 1, detect: true },
+    editable: true,
+    editFlags: { undo: true, redo: true, cut: true, copy: true, paste: true, selectAll: true },
+  }, new AbortController().signal)
+  for (const action of actions.slice(0, 6)) await action.run()
+  await settle()
+  assert.equal(exec.join(','), 'undo,redo,cut,copy,paste')
+  assert.equal(focused, 6, 'every original editing item returns focus to the composer before acting')
+})
+
+test('a settled selection result is rejected when the draft changed while the request was in flight', async () => {
+  const harness = await createClientHarness()
+  const draft = '请帮我写一份周报，并列出下周计划。'
+  const start = draft.indexOf('写一份周报')
+  let resolveOptimization
+  const session = createSelectionSession(() => new Promise((resolve) => { resolveOptimization = resolve }), {
+    draft, selection: { start, end: start + 5 },
+  })
+  harness.mount(session.props)
+
+  await findElement(harness.getTree(), byClass('dsh-prompt-optimizer-button')).props.onClick()
+  await settle()
+  session.state.draft = '用户已经改写的另一段草稿'
+  session.state.draftRev += 1
+  resolveOptimization({ ok: true, value: { ok: true, text: '不应覆盖' } })
+  await settle()
+
+  assert.equal(session.state.draft, '用户已经改写的另一段草稿')
+  assert.equal(session.calls.insertText.length, 0)
+  const feedback = findElement(harness.getTree(), byClass('dsh-prompt-optimizer-feedback'))
+  assert.equal(feedback.props['data-level'], 'error')
+  assert.equal(feedback.props.children, 'error.stale')
+})
+
+test('a DOM selection inside the composer is honored when the editor capture API is unavailable', async () => {
+  const composer = {
+    closest(selector) { return selector === '[data-composer-input]' ? composer : null },
+  }
+  const node = { closest(selector) { return composer.closest(selector) } }
+  const harness = await createClientHarness({
+    window: {
+      getSelection() {
+        return {
+          isCollapsed: false,
+          rangeCount: 1,
+          anchorNode: node,
+          focusNode: node,
+          toString: () => '写一份周报',
+        }
+      },
+    },
+  })
+  const draft = '请帮我写一份周报，并列出下周计划。'
+  const state = { draft, draftRev: 2, phase: 'plain', attachmentIds: [], occurrences: [] }
+  const calls = { setDraft: [] }
+  const requests = []
+  const props = {
+    ...createProps(async (request) => {
+      requests.push(request)
+      return { ok: true, value: { ok: true, text: '写一份条理清晰的周报' } }
+    }),
+    useInput: selector => selector(state),
+    inputActions: {
+      setDraft(value) {
+        calls.setDraft.push(value)
+        state.draft = value
+        state.draftRev += 1
+      },
+    },
+  }
+  harness.mount(props)
+  await findElement(harness.getTree(), byClass('dsh-prompt-optimizer-button')).props.onClick()
+  await settle()
+
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].text, '写一份周报')
+  assert.equal(state.draft, '请帮我写一份条理清晰的周报，并列出下周计划。')
+  assert.equal(calls.setDraft.length, 1)
+})
+
+test('a text selection outside the composer does not turn the logo into selection optimization', async () => {
+  const outside = {
+    closest() { return null },
+  }
+  const harness = await createClientHarness({
+    window: {
+      getSelection() {
+        return {
+          isCollapsed: false,
+          rangeCount: 1,
+          anchorNode: outside,
+          focusNode: outside,
+          toString: () => '助手回复里被划选的文字',
+        }
+      },
+    },
+  })
+  const draft = '请帮我写一份周报，并列出下周计划。'
+  const state = { draft, draftRev: 4, phase: 'plain', attachmentIds: [], occurrences: [] }
+  const requests = []
+  const props = {
+    ...createProps(async (request) => {
+      requests.push(request)
+      return { ok: true, value: { ok: true, text: '整段优化' } }
+    }),
+    useInput: selector => selector(state),
+    inputActions: {
+      captureInsertion() { return { start: 3, end: 8, draftRev: state.draftRev } },
+      setDraft(value) { state.draft = value; state.draftRev += 1 },
+    },
+  }
+  harness.mount(props)
+  await findElement(harness.getTree(), byClass('dsh-prompt-optimizer-button')).props.onClick()
+  await settle()
+
+  assert.equal(requests[0].text, draft)
+  assert.equal(state.draft, '整段优化')
 })

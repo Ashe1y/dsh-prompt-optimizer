@@ -43,6 +43,14 @@ window.__ModuleLoader__.load({
       successContextImages: '已结合上下文和图片优化并替换提示词',
       successFiles: '已结合输入框附件优化并替换提示词',
       successFileWarnings: '有 {count} 项附件内容被截断或未完全解析，请核对附件后使用优化结果。',
+      selectionAction: '划词优化',
+      successSelection: '已优化选中文本并替换',
+      menuUndo: '撤销',
+      menuRedo: '重做',
+      menuCut: '剪切',
+      menuCopy: '复制',
+      menuPaste: '粘贴',
+      menuSelectAll: '全选',
       'error.empty-input': '输入框是空的，先写点内容吧。',
       'error.too-long': '提示词过长（最多 {max} 个字符），请缩短后再试。',
       'error.session-unavailable': '当前会话暂不可用，无法优化。',
@@ -124,6 +132,14 @@ window.__ModuleLoader__.load({
       successContextImages: 'Prompt optimized with conversation context and the attached image(s) and draft replaced',
       successFiles: 'Prompt optimized with the attached files and draft replaced',
       successFileWarnings: '{count} attachment detail(s) were truncated or not fully parsed. Check the attachments before using the optimized prompt.',
+      selectionAction: 'Optimize selection',
+      successSelection: 'Selected text optimized and replaced',
+      menuUndo: 'Undo',
+      menuRedo: 'Redo',
+      menuCut: 'Cut',
+      menuCopy: 'Copy',
+      menuPaste: 'Paste',
+      menuSelectAll: 'Select all',
       'error.empty-input': 'The prompt is empty. Enter something first.',
       'error.too-long': 'The prompt is too long (maximum {max} characters). Shorten it and try again.',
       'error.session-unavailable': 'The current session is unavailable, so the prompt cannot be optimized.',
@@ -316,6 +332,111 @@ window.__ModuleLoader__.load({
       return input.occurrences.length > 0 || input.draft.trimStart().startsWith('/')
     }
 
+    /*
+     * Selection optimization: the composer keeps its live selection in Lexical
+     * (read through InputActions.captureInsertion) while the browser keeps a
+     * DOM selection that proves the selection is actually visible in this
+     * composer. Both are consulted so a stale Lexical range cannot be applied
+     * after the user moves the selection elsewhere.
+     */
+    const SELECTION_MENU_TARGET = 'promptOptimizer.selection'
+
+    function selectionTextComparable(text) {
+      return text.replace(/\r\n?/gu, '\n').replace(/\n+/gu, '\n').trim()
+    }
+
+    function isNodeInComposer(node) {
+      if (node === null || node === undefined) return false
+      let element = node
+      if (typeof element.closest !== 'function') element = element.parentElement
+      if (element === null || element === undefined || typeof element.closest !== 'function') return false
+      return element.closest('[data-composer-input]') !== null
+    }
+
+    function readDomComposerSelection() {
+      try {
+        if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return null
+        const selection = window.getSelection()
+        if (selection === null || selection === undefined) return { active: false, inComposer: false, text: '' }
+        const text = typeof selection.toString === 'function' ? selection.toString() : ''
+        if (selection.isCollapsed === true || selection.rangeCount === 0 || text === '') {
+          return { active: false, inComposer: false, text: '' }
+        }
+        const hasAnchor = selection.anchorNode !== null && selection.anchorNode !== undefined
+        const hasFocus = selection.focusNode !== null && selection.focusNode !== undefined
+        const inComposer = !hasAnchor
+          ? true
+          : isNodeInComposer(selection.anchorNode) && (!hasFocus || isNodeInComposer(selection.focusNode))
+        return { active: true, inComposer, text }
+      } catch (_error) {
+        return null
+      }
+    }
+
+    /** Read the selection currently visible in the composer, or null when none exists. */
+    function captureComposerSelection(inputActions, input) {
+      if (input === null || typeof input !== 'object' || input.phase !== 'plain') return null
+      const dom = readDomComposerSelection()
+      if (dom !== null && (!dom.active || !dom.inComposer || dom.text.trim() === '')) return null
+      let captured = null
+      if (inputActions !== null && inputActions !== undefined && typeof inputActions.captureInsertion === 'function') {
+        try { captured = inputActions.captureInsertion() } catch (_error) { captured = null }
+      }
+      if (captured !== null && typeof captured === 'object') {
+        const { start, end, draftRev } = captured
+        if (Number.isInteger(start) && Number.isInteger(end)
+          && start >= 0 && end > start && end <= input.draft.length
+          && (draftRev === undefined || draftRev === input.draftRev)) {
+          let text = input.draft.slice(start, end)
+          if (dom !== null && dom.text !== '' && selectionTextComparable(dom.text) !== selectionTextComparable(text)) {
+            // Atomic quote nodes occupy one detect offset but several clipboard
+            // characters; the visible DOM text is the text the user selected.
+            text = dom.text
+          }
+          if (text.trim() !== '') return { start, end, text, draftRev: input.draftRev, detect: true }
+        }
+      }
+      if (dom === null || dom.text.trim() === '') return null
+      const candidates = [dom.text, dom.text.replace(/\r\n?/gu, '\n')]
+      for (const candidate of candidates) {
+        if (candidate.trim() === '') continue
+        const index = input.draft.indexOf(candidate)
+        if (index === -1) continue
+        return { start: index, end: index + candidate.length, text: candidate, draftRev: input.draftRev, detect: false }
+      }
+      return null
+    }
+
+    /** Revalidate a selection captured when a context menu opened against the live draft. */
+    function normalizeRequestedSelection(selection, input) {
+      if (selection === null || selection === undefined || typeof selection !== 'object') return null
+      const { start, end, text, draftRev } = selection
+      if (!Number.isInteger(start) || !Number.isInteger(end)) return null
+      if (start < 0 || end <= start || end > input.draft.length) return null
+      if (draftRev !== input.draftRev) return null
+      if (typeof text !== 'string' || text.trim() === '') return null
+      return { start, end, text, draftRev: input.draftRev, detect: selection.detect !== false }
+    }
+
+    /** Replace only the captured editor selection, leaving the rest of the draft untouched. */
+    function applySelectionReplacement(inputActions, input, selection, replacement) {
+      const combined = input.draft.slice(0, selection.start) + replacement + input.draft.slice(selection.end)
+      if (selection.detect !== false && typeof inputActions.insertText === 'function') {
+        let applied = false
+        try {
+          applied = inputActions.insertText(replacement, {
+            start: selection.start,
+            end: selection.end,
+            draftRev: input.draftRev,
+          }) === true
+        } catch (_error) {
+          applied = false
+        }
+        if (applied) return
+      }
+      inputActions.setDraft(combined)
+    }
+
     function attachmentSignature(input) {
       return Array.isArray(input.attachmentIds) ? input.attachmentIds.join('\u0000') : ''
     }
@@ -451,6 +572,25 @@ window.__ModuleLoader__.load({
       optimizeJobs.clear()
       optimizeJobSubscribers.clear()
       for (const job of jobs) job.controller.abort()
+    }
+
+    /*
+     * The shared context menu resolves its action outside the composer slot's
+     * render tree. The mounted OptimizePromptButton for a session publishes a
+     * dispatcher here so both entries start the exact same selection job.
+     */
+    const selectionOptimizeRequests = new Map()
+
+    function requestSelectionOptimize(sessionId, selection) {
+      const request = selectionOptimizeRequests.get(sessionId)
+      if (request === undefined) return false
+      try {
+        request(selection)
+        return true
+      } catch (error) {
+        console.error('prompt-optimizer: selection optimization request failed:', error)
+        return false
+      }
     }
 
     const styles = `
@@ -589,7 +729,7 @@ window.__ModuleLoader__.load({
     }
 
     function OptimizePromptButton({
-      sessionId, inputActions, locked, onActiveChange, useInput, useProjection, optimizePrompt, readDraftAttachments, t,
+      sessionId, inputActions, locked, onActiveChange, useInput, useProjection, optimizePrompt, readDraftAttachments, contextMenus, t,
     }) {
       const input = useInput(state => state)
       const modelSelection = useProjection('modelSelection')
@@ -604,6 +744,7 @@ window.__ModuleLoader__.load({
       })
       const latest = useRef({ input, locked, sessionId, inputActions, modelSelection, prefs })
       const feedbackSessionRef = useRef(sessionId)
+      const selectionRequestRef = useRef(null)
       latest.current = { input, locked, sessionId, inputActions, modelSelection, prefs }
       useLayoutEffect(() => {
         // Keep the logo in its usual toolbar slot while loading. Reporting the
@@ -663,7 +804,10 @@ window.__ModuleLoader__.load({
         optimizeJobs.delete(forSessionId)
         setLoading(false)
         const now = latest.current
-        if (!now.prefs.showButton) return
+        // A selection optimization can be started from the context menu while
+        // the toolbar button is hidden, so only the button-owned whole-draft
+        // flow depends on the button still being enabled.
+        if (!now.prefs.showButton && job.source.selection === null) return
         const outcome = job.outcome
         if (outcome === undefined) return
         if (outcome.type === 'error') {
@@ -721,7 +865,8 @@ window.__ModuleLoader__.load({
         // over. In that case the unchanged draft text and attachments are the
         // available identity; within one live shell, draftRev still detects edits.
         const sameInputShell = now.inputActions === source.inputActions
-        if (now.input.draft !== source.text || (sameInputShell && now.input.draftRev !== source.draftRev)) {
+        const sourceDraft = typeof source.draft === 'string' ? source.draft : source.text
+        if (now.input.draft !== sourceDraft || (sameInputShell && now.input.draftRev !== source.draftRev)) {
           showFeedback('error', t('error.stale'), 9000)
           return
         }
@@ -729,13 +874,21 @@ window.__ModuleLoader__.load({
           showFeedback('error', t('error.references'), 9000)
           return
         }
-        now.inputActions.setDraft(value.text)
+        const selection = source.selection ?? null
+        if (selection === null) {
+          now.inputActions.setDraft(value.text)
+        } else {
+          applySelectionReplacement(now.inputActions, now.input, selection, value.text)
+        }
         const usedContext = value.context?.messages > 0
         const usedImages = value.images?.count > 0
         const usedFiles = value.files?.count > 0
         const fileWarnings = usedFiles && typeof value.files.warnings === 'number' ? value.files.warnings : 0
         let successText
-        if (usedFiles) {
+        if (selection !== null) {
+          successText = t('successSelection')
+          if (fileWarnings > 0) successText += ` ${t('successFileWarnings', { count: fileWarnings })}`
+        } else if (usedFiles) {
           successText = t('successFiles')
           if (fileWarnings > 0) successText += ` ${t('successFileWarnings', { count: fileWarnings })}`
         } else if (usedImages) {
@@ -775,32 +928,30 @@ window.__ModuleLoader__.load({
       else if (tooLong) disabledHint = t('hintTooLong', { max: MAX_PROMPT_CHARS })
       const accessibleLabel = loading ? t('stop') : blocked ? `${hintText}：${disabledHint}` : hintText
 
-      const onClick = useCallback(async () => {
+      /*
+       * Start one optimization. A null requestedSelection reads the live
+       * composer selection for the logo entry; the context menu passes the
+       * selection it captured when it opened. No usable selection keeps the
+       * original whole-draft behavior.
+       */
+      const launchOptimization = useCallback((requestedSelection) => {
         const before = latest.current
         const activeSessionId = before.sessionId
-        const currentJob = optimizeJobs.get(activeSessionId)
-        if (loading || currentJob?.state === 'running') {
-          if (currentJob !== undefined) {
-            // Cancel removes ownership first so a rejected request cannot
-            // settle the job after the user has explicitly cancelled it.
-            optimizeJobs.delete(activeSessionId)
-            currentJob.controller.abort()
-            notifyOptimizeJob(activeSessionId)
-            resetFeedback()
-          } else {
-            setLoading(false)
-          }
-          return
+        if (optimizeJobs.has(activeSessionId)) return false
+        if (before.locked || before.input.phase !== 'plain' || before.input.draft.trim() === ''
+          || unsupportedDraft(before.input) || before.input.draft.length > MAX_PROMPT_CHARS) return false
+        let selection = null
+        if (requestedSelection === null || requestedSelection === undefined) {
+          selection = captureComposerSelection(before.inputActions, before.input)
+        } else {
+          selection = normalizeRequestedSelection(requestedSelection, before.input)
+          if (selection === null) return false
         }
-        if (currentJob?.state === 'settled') {
-          syncJob(activeSessionId)
-          return
-        }
-        if (!before.prefs.showButton || before.locked || before.input.phase !== 'plain' || before.input.draft.trim() === ''
-          || unsupportedDraft(before.input) || before.input.draft.length > MAX_PROMPT_CHARS) return
         const source = {
-          text: before.input.draft,
+          text: selection === null ? before.input.draft : selection.text,
+          draft: before.input.draft,
           draftRev: before.input.draftRev,
+          selection,
           inputActions: before.inputActions,
           attachmentIds: [...before.input.attachmentIds],
           modelKnown: before.modelSelection !== undefined,
@@ -850,7 +1001,108 @@ window.__ModuleLoader__.load({
           job.state = 'settled'
           notifyOptimizeJob(activeSessionId)
         })()
-      }, [loading, optimizePrompt, readDraftAttachments, t, showFeedback, resetFeedback, syncJob])
+        return true
+      }, [optimizePrompt, readDraftAttachments, resetFeedback])
+
+      const onClick = useCallback(async () => {
+        const before = latest.current
+        const activeSessionId = before.sessionId
+        const currentJob = optimizeJobs.get(activeSessionId)
+        if (loading || currentJob?.state === 'running') {
+          if (currentJob !== undefined) {
+            // Cancel removes ownership first so a rejected request cannot
+            // settle the job after the user has explicitly cancelled it.
+            optimizeJobs.delete(activeSessionId)
+            currentJob.controller.abort()
+            notifyOptimizeJob(activeSessionId)
+            resetFeedback()
+          } else {
+            setLoading(false)
+          }
+          return
+        }
+        if (currentJob?.state === 'settled') {
+          syncJob(activeSessionId)
+          return
+        }
+        if (!before.prefs.showButton) return
+        launchOptimization(null)
+      }, [loading, launchOptimization, resetFeedback, syncJob])
+
+      selectionRequestRef.current = (selection) => { launchOptimization(selection) }
+
+      useEffect(() => {
+        const handler = (selection) => { selectionRequestRef.current?.(selection) }
+        selectionOptimizeRequests.set(sessionId, handler)
+        return () => {
+          if (selectionOptimizeRequests.get(sessionId) === handler) selectionOptimizeRequests.delete(sessionId)
+        }
+      }, [sessionId])
+
+      /*
+       * The composer is a contenteditable Lexical surface, so its native
+       * context menu cannot host plugin entries. Open the shared DSH context
+       * menu for the composer and let the contribution below reproduce every
+       * original editing row (undo, redo, cut, copy, paste, select all) plus
+       * the 划词优化 row; only 划词优化 depends on a text selection.
+       */
+      useEffect(() => {
+        if (contextMenus === undefined || contextMenus === null || typeof contextMenus.open !== 'function') return undefined
+        if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
+        const handleContextMenu = (event) => {
+          if (event === null || typeof event !== 'object' || event.defaultPrevented === true) return
+          let composer = event.target
+          if (composer !== null && composer !== undefined && typeof composer.closest !== 'function') {
+            composer = composer.parentElement
+          }
+          if (composer === null || composer === undefined || typeof composer.closest !== 'function') return
+          if (composer.closest('[data-composer-input]') === null) return
+          const now = latest.current
+          const selection = captureComposerSelection(now.inputActions, now.input)
+          const dom = readDomComposerSelection()
+          const hasDomSelection = dom === null
+            ? selection !== null
+            : dom.active && dom.inComposer && dom.text !== ''
+          const editable = composer.isContentEditable === true
+          let canUndo = false
+          let canRedo = false
+          if (editable && typeof document.queryCommandEnabled === 'function') {
+            try { canUndo = document.queryCommandEnabled('undo') === true } catch (_error) { canUndo = false }
+            try { canRedo = document.queryCommandEnabled('redo') === true } catch (_error) { canRedo = false }
+          }
+          const value = {
+            sessionId: now.sessionId,
+            hasSelection: selection !== null,
+            selection: selection === null ? null : {
+              start: selection.start,
+              end: selection.end,
+              text: selection.text,
+              draftRev: selection.draftRev,
+              detect: selection.detect !== false,
+            },
+            editable,
+            editFlags: {
+              undo: editable && canUndo,
+              redo: editable && canRedo,
+              cut: editable && hasDomSelection,
+              copy: hasDomSelection,
+              paste: editable,
+              selectAll: editable,
+            },
+          }
+          let x = Number.isFinite(event.clientX) ? event.clientX : 0
+          let y = Number.isFinite(event.clientY) ? event.clientY : 0
+          if (x === 0 && y === 0 && typeof composer.getBoundingClientRect === 'function') {
+            const rect = composer.getBoundingClientRect()
+            x = rect.left + 16
+            y = rect.bottom
+          }
+          event.preventDefault()
+          contextMenus.open({ kind: SELECTION_MENU_TARGET, value }, { x, y })
+        }
+        document.addEventListener('contextmenu', handleContextMenu, true)
+        return () => { document.removeEventListener('contextmenu', handleContextMenu, true) }
+      }, [contextMenus])
 
       if (!prefs.showButton) return null
 
@@ -1545,10 +1797,181 @@ window.__ModuleLoader__.load({
               failureCount: Array.isArray(catalog.failures) ? catalog.failures.length : 0,
             }
           }
+          const contextMenus = scope.get('contextMenus')
+          if (contextMenus !== undefined && contextMenus !== null && typeof contextMenus.register === 'function') {
+            const sessionInputFor = (sessionId) => {
+              try {
+                const sessions = scope.get('sessions')
+                const conversation = scope.get('conversation')
+                if (sessions === undefined || sessions === null || typeof sessions.binding !== 'function'
+                  || conversation === undefined || conversation === null || conversation.input === undefined
+                  || typeof conversation.input.for !== 'function') return null
+                const binding = sessions.binding(sessionId)
+                if (binding === undefined || binding === null || binding.ctx === undefined) return null
+                return conversation.input.for(binding.ctx)
+              } catch (_error) {
+                return null
+              }
+            }
+            const focusComposer = (sessionId) => {
+              let input = null
+              try { input = sessionInputFor(sessionId) } catch (_error) { input = null }
+              try {
+                if (input !== null && typeof input.focus === 'function') input.focus()
+              } catch (_error) { /* DOM focus below */ }
+              try {
+                if (typeof document !== 'undefined') {
+                  const composer = document.querySelector('[data-composer-input]')
+                  if (composer !== null && typeof composer.focus === 'function'
+                    && (document.activeElement === null || !composer.contains(document.activeElement))) {
+                    composer.focus({ preventScroll: true })
+                  }
+                }
+              } catch (_error) { /* DOM focus is best-effort */ }
+              return input
+            }
+            /*
+             * The shared menu replaces Chromium's native editing menu inside the
+             * composer. Re-run the same editing commands the native menu used so
+             * undo, redo, cut, copy, paste and select all keep working, with only
+             * the 划词优化 row appended.
+             */
+            const copySelectionText = async (target) => {
+              try {
+                focusComposer(target.sessionId)
+                if (typeof document !== 'undefined' && typeof document.execCommand === 'function'
+                  && document.execCommand('copy') === true) return
+              } catch (_error) { /* fall back to the clipboard API */ }
+              const text = target.selection !== null && typeof target.selection === 'object'
+                ? target.selection.text
+                : null
+              if (typeof text !== 'string') return
+              if (typeof navigator !== 'undefined' && navigator.clipboard !== undefined
+                && typeof navigator.clipboard.writeText === 'function') {
+                await navigator.clipboard.writeText(text)
+              }
+            }
+            const cutSelection = async (target) => {
+              try {
+                focusComposer(target.sessionId)
+                if (typeof document !== 'undefined' && typeof document.execCommand === 'function'
+                  && document.execCommand('cut') === true) return
+              } catch (_error) { /* fall back to copying and a guarded replacement */ }
+              const selection = target.selection
+              if (selection === null || typeof selection !== 'object') return
+              if (typeof navigator !== 'undefined' && navigator.clipboard !== undefined
+                && typeof navigator.clipboard.writeText === 'function') {
+                await navigator.clipboard.writeText(selection.text)
+              }
+              const input = sessionInputFor(target.sessionId)
+              if (input !== null && input.actions !== undefined && typeof input.actions.insertText === 'function') {
+                input.actions.insertText('', {
+                  start: selection.start,
+                  end: selection.end,
+                  draftRev: selection.draftRev,
+                })
+              }
+            }
+            const pasteIntoComposer = async (target) => {
+              try {
+                focusComposer(target.sessionId)
+                if (typeof document !== 'undefined' && typeof document.execCommand === 'function'
+                  && document.execCommand('paste') === true) return
+              } catch (_error) { /* use the async clipboard API below */ }
+              if (typeof navigator === 'undefined' || navigator.clipboard === undefined
+                || typeof navigator.clipboard.readText !== 'function') return
+              const text = await navigator.clipboard.readText()
+              if (typeof text !== 'string' || text === '') return
+              const input = sessionInputFor(target.sessionId) ?? focusComposer(target.sessionId)
+              if (input === null || input.actions === undefined || typeof input.actions.insertText !== 'function') return
+              const span = typeof input.actions.captureInsertion === 'function' ? input.actions.captureInsertion() : null
+              if (span !== null) input.actions.insertText(text, span)
+            }
+            const selectAllInComposer = (target) => {
+              focusComposer(target.sessionId)
+              try {
+                if (typeof window === 'undefined' || typeof window.getSelection !== 'function'
+                  || typeof document === 'undefined') return
+                const composer = document.querySelector('[data-composer-input]')
+                if (composer === null) return
+                const range = document.createRange()
+                range.selectNodeContents(composer)
+                const selection = window.getSelection()
+                selection.removeAllRanges()
+                selection.addRange(range)
+              } catch (_error) { /* no selection target */ }
+            }
+            const runEditCommand = (target, command) => {
+              if (target === null || typeof target !== 'object') return
+              if (command === 'selectAll') { selectAllInComposer(target); return }
+              if (command === 'copy') { void copySelectionText(target); return }
+              if (command === 'cut') { void cutSelection(target); return }
+              if (command === 'paste') { void pasteIntoComposer(target); return }
+              focusComposer(target.sessionId)
+              try {
+                if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+                  let ran = false
+                  try { ran = document.execCommand(command) === true } catch (_error) { ran = false }
+                  if (!ran && (command === 'undo' || command === 'redo') && typeof KeyboardEvent === 'function') {
+                    const composer = document.querySelector('[data-composer-input]')
+                    if (composer !== null) {
+                      composer.dispatchEvent(new KeyboardEvent('keydown', {
+                        key: 'z',
+                        code: 'KeyZ',
+                        ctrlKey: true,
+                        shiftKey: command === 'redo',
+                        bubbles: true,
+                        cancelable: true,
+                      }))
+                    }
+                  }
+                }
+              } catch (_error) { /* editing command unavailable */ }
+            }
+            scope.effect(() => contextMenus.register({
+              id: 'promptOptimizer.selection',
+              target: SELECTION_MENU_TARGET,
+              order: 40,
+              resolve: (target) => {
+                const value = target !== null && typeof target === 'object' ? target : {}
+                const selection = value.selection !== null && typeof value.selection === 'object'
+                  ? value.selection
+                  : null
+                const hasSelection = value.hasSelection === true && selection !== null
+                const flags = value.editFlags !== null && typeof value.editFlags === 'object' ? value.editFlags : {}
+                const translate = scope.locale.bind(NS)
+                const editAction = (id, labelKey, flag, command, extra = {}) => ({
+                  id,
+                  label: translate(labelKey),
+                  disabled: flags[flag] !== true,
+                  ...extra,
+                  run: () => { runEditCommand(value, command) },
+                })
+                return [
+                  editAction('undo', 'menuUndo', 'undo', 'undo'),
+                  editAction('redo', 'menuRedo', 'redo', 'redo'),
+                  editAction('cut', 'menuCut', 'cut', 'cut', { separatorBefore: true }),
+                  editAction('copy', 'menuCopy', 'copy', 'copy'),
+                  editAction('paste', 'menuPaste', 'paste', 'paste'),
+                  editAction('selectAll', 'menuSelectAll', 'selectAll', 'selectAll', { separatorBefore: true }),
+                  {
+                    id: 'optimizeSelection',
+                    label: translate('selectionAction'),
+                    disabled: !hasSelection,
+                    separatorBefore: true,
+                    run: () => {
+                      if (!hasSelection) return
+                      requestSelectionOptimize(value.sessionId, selection)
+                    },
+                  },
+                ]
+              },
+            }), 'prompt optimizer: selection context menu')
+          }
           scope.slots.inject('conversation.input.activity', () => scope.slots.register({
             name: 'conversation.input.activity',
             locale: NS,
-            inject: () => ({ optimizePrompt, readDraftAttachments }),
+            inject: () => ({ optimizePrompt, readDraftAttachments, contextMenus: scope.get('contextMenus') }),
           }, OptimizePromptButton))
           scope.slots.inject('settings.section', () => scope.slots.register({
             name: 'settings.section',
