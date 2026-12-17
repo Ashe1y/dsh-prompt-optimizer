@@ -12,10 +12,14 @@ window.__ModuleLoader__.load({
     const HINT_TEXTAREA_MIN_HEIGHT = 40
     const HINT_TEXTAREA_MAX_HEIGHT = 200
     const IMAGE_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
-    const DRAFT_IMAGE_ERROR_CODES = new Set(['image-invalid', 'image-unavailable', 'image-unsupported'])
+    const DRAFT_ATTACHMENT_ERROR_CODES = new Set([
+      'image-invalid', 'image-unavailable', 'image-unsupported',
+      'attachment-invalid', 'attachment-unavailable', 'attachment-unsupported', 'attachment-too-large', 'attachment-disabled',
+    ])
     const FAILURE_CODES = new Set([
       'empty-input', 'too-long', 'session-unavailable', 'model-unavailable', 'model-not-found', 'context-unavailable',
       'image-invalid', 'image-unavailable', 'image-unsupported', 'model-unsupported-images', 'image-capability-unavailable',
+      'attachment-invalid', 'attachment-unavailable', 'attachment-unsupported', 'attachment-too-large',
       'timeout', 'truncated', 'empty-result', 'incomplete', 'failed',
     ])
 
@@ -35,6 +39,8 @@ window.__ModuleLoader__.load({
       successContextTruncated: '已结合近期上下文优化并替换提示词（上下文超出上限，已截取最近部分）',
       successImages: '已结合图片优化并替换提示词',
       successContextImages: '已结合上下文和图片优化并替换提示词',
+      successFiles: '已结合输入框附件优化并替换提示词',
+      successFileWarnings: '有 {count} 项附件内容被截断或未完全解析，请核对附件后使用优化结果。',
       'error.empty-input': '输入框是空的，先写点内容吧。',
       'error.too-long': '提示词过长（最多 {max} 个字符），请缩短后再试。',
       'error.session-unavailable': '当前会话暂不可用，无法优化。',
@@ -46,6 +52,11 @@ window.__ModuleLoader__.load({
       'error.image-unsupported': '输入框中的图片格式不受支持，未覆盖原提示词。仅支持 PNG、JPEG、WebP 和 GIF，请移除或更换该图片后再试。',
       'error.model-unsupported-images': '当前优化模型不支持图片输入，未覆盖原提示词。请在“优化模型”中选择支持图片输入的模型，或移除图片后再优化。',
       'error.image-capability-unavailable': '无法确认当前优化模型是否支持图片输入，未覆盖原提示词：{message}',
+      'error.attachment-disabled': '输入框含有未解析的文件附件。请在设置中开启“解析输入框文件”，或移除这些附件后再优化。',
+      'error.attachment-invalid': '无法读取或解析输入框中的附件，未覆盖原提示词：{message}',
+      'error.attachment-unavailable': '附件服务暂不可用，无法读取输入框中的附件，未覆盖原提示词：{message}',
+      'error.attachment-unsupported': '输入框中有暂不支持的附件类型，未覆盖原提示词：{message}',
+      'error.attachment-too-large': '输入框中的附件超出大小或数量限制，未覆盖原提示词：{message}',
       'error.timeout': '优化超时，请稍后重试。',
       'error.truncated': '模型输出达到长度上限，未覆盖原提示词。',
       'error.empty-result': '模型没有返回可用的优化结果，未覆盖原提示词。',
@@ -57,7 +68,7 @@ window.__ModuleLoader__.load({
       'error.busy': '输入框当前不可编辑，未覆盖原提示词。',
       'error.references': '草稿包含引用或命令，未替换。',
       'error.model-changed': '模型选择已变化，优化结果未覆盖。请再次点击以使用当前模型优化。',
-      'error.settings-changed': '注入上下文设置已变化，优化结果未覆盖。请再次点击以按新设置优化。',
+      'error.settings-changed': '优化设置已变化，优化结果未覆盖。请再次点击以按新设置优化。',
       'error.attachments-changed': '输入框附件已变化，优化结果未覆盖。请再次点击以按当前附件重新优化。',
       'settings.nav': '提示词优化',
       'settings.title': '提示词优化',
@@ -78,6 +89,9 @@ window.__ModuleLoader__.load({
       'settings.context.group': '上下文',
       'settings.context.label': '注入上下文',
       'settings.context.description': '开启后，优化会读取当前会话最近的用户与助手文字消息，并结合这些上下文重写草稿；关闭时仅基于草稿本身优化。不包含系统提示、工具输出、附件或推理过程。',
+      'settings.files.group': '附件',
+      'settings.files.label': '解析输入框文件',
+      'settings.files.description': '默认关闭。开启后，优化会在本地读取输入框中的文本类文件（TXT、Markdown、代码、JSON、CSV 等）、PDF、Word（.docx）、Excel（.xlsx）和 PowerPoint（.pptx）附件，提取文字和表格后用于重写提示词。图片始终自动读取，不受此开关影响。关闭时如果输入框含有这些文件，会提示先开启或移除，不会静默忽略。PDF/Office 仅提取文字和表格，扫描件、嵌入图片和图表不做 OCR 或视觉解析；音频、视频、旧版二进制 Office 和其他格式不支持。',
       'settings.hint.group': '优化提示词提示功能',
       'settings.hint.showButton': '显示优化提示词按钮',
       'settings.hint.showButtonDescription': '在模型选择框与发送按钮之间显示星芒图标。关闭后输入框不再显示该入口，可随时在此重新开启。',
@@ -107,6 +121,8 @@ window.__ModuleLoader__.load({
       successContextTruncated: 'Prompt optimized with recent conversation context and draft replaced (context was trimmed to fit the limit)',
       successImages: 'Prompt optimized with the attached image(s) and draft replaced',
       successContextImages: 'Prompt optimized with conversation context and the attached image(s) and draft replaced',
+      successFiles: 'Prompt optimized with the attached files and draft replaced',
+      successFileWarnings: '{count} attachment detail(s) were truncated or not fully parsed. Check the attachments before using the optimized prompt.',
       'error.empty-input': 'The prompt is empty. Enter something first.',
       'error.too-long': 'The prompt is too long (maximum {max} characters). Shorten it and try again.',
       'error.session-unavailable': 'The current session is unavailable, so the prompt cannot be optimized.',
@@ -118,6 +134,11 @@ window.__ModuleLoader__.load({
       'error.image-unsupported': 'An attached image has an unsupported format, so the original prompt was kept. Only PNG, JPEG, WebP, and GIF are supported. Remove or replace the image and try again.',
       'error.model-unsupported-images': 'The selected optimization model does not support image input, so the original prompt was kept. Choose an image-capable model under Optimization model, or remove the images and try again.',
       'error.image-capability-unavailable': 'Could not check whether the selected optimization model supports images, so the original prompt was kept: {message}',
+      'error.attachment-disabled': 'The composer contains file attachments that are not being parsed. Turn on “Parse file attachments” in Settings, or remove these attachments before optimizing.',
+      'error.attachment-invalid': 'Could not read or parse the attachments in the composer, so the original prompt was kept: {message}',
+      'error.attachment-unavailable': 'The attachment service is unavailable, so the composer attachments could not be read and the original prompt was kept: {message}',
+      'error.attachment-unsupported': 'The composer contains an unsupported attachment type, so the original prompt was kept: {message}',
+      'error.attachment-too-large': 'The attachments exceed the size or count limit, so the original prompt was kept: {message}',
       'error.timeout': 'Optimization timed out. Try again shortly.',
       'error.truncated': 'The model response reached its length limit, so the original prompt was kept.',
       'error.empty-result': 'The model returned no usable optimized prompt, so the original was kept.',
@@ -129,7 +150,7 @@ window.__ModuleLoader__.load({
       'error.busy': 'The composer is not editable right now, so the draft was kept.',
       'error.references': 'The draft contains references or commands, so it was not replaced.',
       'error.model-changed': 'The model selection changed, so the optimized text was not applied. Click again to optimize with the current model.',
-      'error.settings-changed': 'The inject-context setting changed, so the optimized text was not applied. Click again to optimize with the new setting.',
+      'error.settings-changed': 'The optimization settings changed, so the optimized text was not applied. Click again to optimize with the new setting.',
       'error.attachments-changed': 'The draft attachments changed, so the optimized text was not applied. Click again to optimize with the current attachments.',
       'settings.nav': 'Prompt optimizer',
       'settings.title': 'Prompt optimizer',
@@ -150,6 +171,9 @@ window.__ModuleLoader__.load({
       'settings.context.group': 'Context',
       'settings.context.label': 'Inject context',
       'settings.context.description': 'When on, optimization reads the most recent user and assistant text messages from this session as reference and uses them when rewriting the draft. When off, it uses only the draft. System prompts, tool output, attachments, and reasoning are not included.',
+      'settings.files.group': 'Attachments',
+      'settings.files.label': 'Parse file attachments',
+      'settings.files.description': 'Off by default. When on, optimization reads text-like files (TXT, Markdown, code, JSON, CSV, etc.), PDF, Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) attachments in the composer locally, extracts text and tables, and uses them to rewrite the prompt. Images are always read automatically, regardless of this switch. When off, the composer containing these files prompts you to enable parsing or remove them instead of silently ignoring them. PDF/Office extraction is text-only: scanned pages, embedded images, and charts are not OCR- or vision-analyzed. Audio, video, legacy binary Office files, and other formats are unsupported.',
       'settings.hint.group': 'Optimize-prompt hint',
       'settings.hint.showButton': 'Show the optimize-prompt button',
       'settings.hint.showButtonDescription': 'Shows the sparkle icon between the model selector and the send button. Turn it off to hide the entry; you can turn it back on here at any time.',
@@ -278,9 +302,9 @@ window.__ModuleLoader__.load({
       return Array.isArray(input.attachmentIds) ? input.attachmentIds.join('\u0000') : ''
     }
 
-    function draftImageError(code, message) {
+    function draftAttachmentError(code, message) {
       const error = new Error(message)
-      error.draftImageCode = code
+      error.draftAttachmentCode = code
       return error
     }
 
@@ -318,6 +342,7 @@ window.__ModuleLoader__.load({
       return {
         longThinking: input.longThinking === true,
         injectContext: input.injectContext === true,
+        parseFiles: input.parseFiles === true,
         showButton: input.showButton !== false,
         showHint: input.showHint !== false,
         optimizerModel: normalizeOptimizerModel(input.optimizerModel),
@@ -349,6 +374,7 @@ window.__ModuleLoader__.load({
           const next = normalizePreferences({ ...snapshot, ...patch })
           if (next.longThinking === snapshot.longThinking
             && next.injectContext === snapshot.injectContext
+            && next.parseFiles === snapshot.parseFiles
             && next.showButton === snapshot.showButton
             && next.showHint === snapshot.showHint
             && sameOptimizerModel(next.optimizerModel, snapshot.optimizerModel)
@@ -438,7 +464,7 @@ window.__ModuleLoader__.load({
     `
 
     function OptimizePromptButton({
-      sessionId, inputActions, locked, onActiveChange, useInput, useProjection, optimizePrompt, readDraftImages, t,
+      sessionId, inputActions, locked, onActiveChange, useInput, useProjection, optimizePrompt, readDraftAttachments, t,
     }) {
       const input = useInput(state => state)
       const modelSelection = useProjection('modelSelection')
@@ -521,9 +547,14 @@ window.__ModuleLoader__.load({
         const sourceOptimizerModel = before.prefs.optimizerModel
         const usesCurrentModel = sourceOptimizerModel === null
         const sourceInjectContext = before.prefs.injectContext
+        const sourceParseFiles = before.prefs.parseFiles
         const sourceAttachmentSignature = attachmentSignature(before.input)
         try {
-          const sourceImages = await readDraftImages(before.input.attachmentIds, controller.signal)
+          const sourceAttachments = await readDraftAttachments(
+            before.input.attachmentIds,
+            sourceParseFiles,
+            controller.signal,
+          )
           if (run !== runRef.current) return
           const result = await optimizePrompt({
             sessionId: before.sessionId,
@@ -531,7 +562,8 @@ window.__ModuleLoader__.load({
             longThinking: before.prefs.longThinking,
             modelOverride: sourceOptimizerModel === null ? null : { ...sourceOptimizerModel },
             injectContext: sourceInjectContext,
-            images: sourceImages,
+            images: sourceAttachments.images,
+            files: sourceAttachments.files,
           }, controller.signal)
           if (run !== runRef.current) return
           if (!result.ok) {
@@ -549,6 +581,8 @@ window.__ModuleLoader__.load({
               : code === 'too-long' || code === 'empty-input'
                 ? t(`error.${code}`, { max: MAX_PROMPT_CHARS })
                 : code === 'image-invalid' || code === 'image-unavailable' || code === 'image-capability-unavailable'
+                  || code === 'attachment-invalid' || code === 'attachment-unavailable'
+                  || code === 'attachment-unsupported' || code === 'attachment-too-large'
                   ? t(`error.${code}`, { message })
                   : t(`error.${code}`)
             showFeedback('error', text)
@@ -565,7 +599,7 @@ window.__ModuleLoader__.load({
             showFeedback('error', t('error.model-changed'))
             return
           }
-          if (now.prefs.injectContext !== sourceInjectContext) {
+          if (now.prefs.injectContext !== sourceInjectContext || now.prefs.parseFiles !== sourceParseFiles) {
             showFeedback('error', t('error.settings-changed'))
             return
           }
@@ -584,16 +618,25 @@ window.__ModuleLoader__.load({
           now.inputActions.setDraft(value.text)
           const usedContext = value.context?.messages > 0
           const usedImages = value.images?.count > 0
-          showFeedback('success', t(usedImages
-            ? (usedContext ? 'successContextImages' : 'successImages')
-            : usedContext
-              ? (value.context.truncated ? 'successContextTruncated' : 'successContext')
-              : 'success'))
+          const usedFiles = value.files?.count > 0
+          const fileWarnings = usedFiles && typeof value.files.warnings === 'number' ? value.files.warnings : 0
+          let successText
+          if (usedFiles) {
+            successText = t('successFiles')
+            if (fileWarnings > 0) successText += ` ${t('successFileWarnings', { count: fileWarnings })}`
+          } else if (usedImages) {
+            successText = t(usedContext ? 'successContextImages' : 'successImages')
+          } else {
+            successText = usedContext
+              ? t(value.context.truncated ? 'successContextTruncated' : 'successContext')
+              : t('success')
+          }
+          showFeedback('success', successText, fileWarnings > 0 ? 9000 : undefined)
         } catch (error) {
           if (run !== runRef.current) return
           const message = error instanceof Error ? error.message : String(error)
-          if (typeof error?.draftImageCode === 'string' && DRAFT_IMAGE_ERROR_CODES.has(error.draftImageCode)) {
-            showFeedback('error', t(`error.${error.draftImageCode}`, { message }), 9000)
+          if (typeof error?.draftAttachmentCode === 'string' && DRAFT_ATTACHMENT_ERROR_CODES.has(error.draftAttachmentCode)) {
+            showFeedback('error', t(`error.${error.draftAttachmentCode}`, { message }), 9000)
             return
           }
           showFeedback('error', t('error.transport', { message }), 9000)
@@ -603,7 +646,7 @@ window.__ModuleLoader__.load({
             setLoading(false)
           }
         }
-      }, [loading, optimizePrompt, readDraftImages, t, showFeedback, clearFeedback])
+      }, [loading, optimizePrompt, readDraftAttachments, t, showFeedback, clearFeedback])
 
       if (!prefs.showButton) return null
 
@@ -1067,6 +1110,15 @@ window.__ModuleLoader__.load({
               checked: prefs.injectContext,
               onChange: next => preferences.update({ injectContext: next }),
             }))),
+        h('section', { className: 'dsh-po-settings-group', 'aria-labelledby': `${id}-files` },
+          h('h3', { id: `${id}-files`, className: 'dsh-po-settings-group-title' }, t('settings.files.group')),
+          h('div', { className: 'dsh-po-settings-card' },
+            h(SettingsSwitchRow, {
+              title: t('settings.files.label'),
+              description: t('settings.files.description'),
+              checked: prefs.parseFiles,
+              onChange: next => preferences.update({ parseFiles: next }),
+            }))),
         h('section', { className: 'dsh-po-settings-group', 'aria-labelledby': `${id}-long` },
           h('h3', { id: `${id}-long`, className: 'dsh-po-settings-group-title' }, t('settings.longThinking.group')),
           h('div', { className: 'dsh-po-settings-card' },
@@ -1130,62 +1182,121 @@ window.__ModuleLoader__.load({
         const ui = ctx.inject(['remote.promptOptimizer', 'slots', 'locale'], (scope) => {
           scope.effect(() => scope.locale.register(NS, { zh, en }))
           const optimizePrompt = (request, signal) => scope.remote.promptOptimizer.optimize(request, signal)
-          const readDraftImages = async (attachmentIds, signal) => {
-            if (!Array.isArray(attachmentIds) || attachmentIds.length === 0) return []
+          const readDraftAttachments = async (attachmentIds, parseFiles, signal) => {
+            if (!Array.isArray(attachmentIds) || attachmentIds.length === 0) return { images: [], files: [] }
             if (signal?.aborted) throw signal.reason ?? new Error('Optimization cancelled')
             const conversation = scope.get('conversation')
             if (conversation === undefined || conversation === null
               || typeof conversation.resolveDraftAttachments !== 'function'
               || typeof conversation.serializeDraftAttachments !== 'function') {
-              throw draftImageError('image-unavailable', 'The client attachment service is unavailable.')
+              throw draftAttachmentError('attachment-unavailable', 'The client attachment service is unavailable.')
             }
             let descriptors
             try {
               descriptors = conversation.resolveDraftAttachments(attachmentIds)
             } catch (error) {
-              throw draftImageError('image-invalid', error instanceof Error ? error.message : String(error))
+              throw draftAttachmentError('attachment-invalid', error instanceof Error ? error.message : String(error))
             }
             if (!Array.isArray(descriptors) || descriptors.length !== attachmentIds.length) {
-              throw draftImageError('image-invalid', 'One or more draft attachments are no longer available.')
+              throw draftAttachmentError('attachment-invalid', 'One or more draft attachments are no longer available.')
             }
-            const images = []
+            const imageDescriptors = []
+            const fileDescriptors = []
             for (const descriptor of descriptors) {
-              if (descriptor?.kind === 'image') images.push(descriptor)
+              if (descriptor?.kind === 'image') imageDescriptors.push(descriptor)
+              else if (descriptor?.kind === 'file') {
+                if (isUnsupportedImageAttachment(descriptor)) {
+                  throw draftAttachmentError('image-unsupported', 'The draft contains an image whose format is not supported.')
+                }
+                fileDescriptors.push(descriptor)
+              }
               else if (isUnsupportedImageAttachment(descriptor)) {
-                throw draftImageError('image-unsupported', 'The draft contains an image whose format is not supported.')
+                throw draftAttachmentError('image-unsupported', 'The draft contains an image whose format is not supported.')
+              } else {
+                throw draftAttachmentError('attachment-invalid', 'The draft contains an unknown attachment kind.')
               }
             }
-            if (images.length === 0) return []
-            let serialized
-            try {
-              serialized = await conversation.serializeDraftAttachments(images.map(image => image.id))
-            } catch (error) {
-              const message = error instanceof Error ? error.message : String(error)
-              throw draftImageError(
-                error?.name === 'UnsupportedImageMediaTypeError' ? 'image-unsupported' : 'image-invalid',
-                message,
+            if (fileDescriptors.length > 0 && parseFiles !== true) {
+              throw draftAttachmentError(
+                'attachment-disabled',
+                `The draft has ${fileDescriptors.length} file attachment(s) that are not enabled for parsing.`,
               )
             }
-            if (signal?.aborted) throw signal.reason ?? new Error('Optimization cancelled')
-            const attachments = Array.isArray(serialized?.attachments) ? serialized.attachments : []
-            if (attachments.length !== images.length) {
-              throw draftImageError('image-invalid', 'The client could not encode every attached image.')
+            let images = []
+            if (imageDescriptors.length > 0) {
+              let serialized
+              try {
+                serialized = await conversation.serializeDraftAttachments(imageDescriptors.map(image => image.id))
+              } catch (error) {
+                const message = error instanceof Error ? error.message : String(error)
+                throw draftAttachmentError(
+                  error?.name === 'UnsupportedImageMediaTypeError' ? 'image-unsupported' : 'image-invalid',
+                  message,
+                )
+              }
+              if (signal?.aborted) throw signal.reason ?? new Error('Optimization cancelled')
+              const payloads = Array.isArray(serialized?.attachments) ? serialized.attachments : []
+              if (payloads.length !== imageDescriptors.length) {
+                throw draftAttachmentError('image-invalid', 'The client could not encode every attached image.')
+              }
+              images = payloads.map((attachment) => {
+                if (attachment === null || typeof attachment !== 'object' || attachment.type !== 'image'
+                  || typeof attachment.mediaType !== 'string' || typeof attachment.data !== 'string'
+                  || attachment.data === '') {
+                  throw draftAttachmentError('image-invalid', 'The client returned an invalid image payload.')
+                }
+                if (!IMAGE_MEDIA_TYPES.has(attachment.mediaType)) {
+                  throw draftAttachmentError('image-unsupported', 'The attachment has an unsupported image format.')
+                }
+                return {
+                  mediaType: attachment.mediaType,
+                  data: attachment.data,
+                  ...(typeof attachment.name === 'string' && attachment.name !== '' ? { name: attachment.name } : {}),
+                }
+              })
             }
-            return attachments.map((attachment) => {
-              if (attachment === null || typeof attachment !== 'object' || attachment.type !== 'image'
-                || typeof attachment.mediaType !== 'string' || typeof attachment.data !== 'string'
-                || attachment.data === '') {
-                throw draftImageError('image-invalid', 'The client returned an invalid image payload.')
+            const files = []
+            if (fileDescriptors.length > 0) {
+              const uploadsStore = conversation.fileUploads
+              if (uploadsStore === undefined || uploadsStore === null || typeof uploadsStore.getSnapshot !== 'function') {
+                throw draftAttachmentError('attachment-unavailable', 'The client file upload state is unavailable.')
               }
-              if (!IMAGE_MEDIA_TYPES.has(attachment.mediaType)) {
-                throw draftImageError('image-unsupported', 'The attachment has an unsupported image format.')
+              const snapshotUploads = () => {
+                const value = uploadsStore.getSnapshot()
+                if (value === null || typeof value !== 'object') {
+                  throw draftAttachmentError('attachment-unavailable', 'The client file upload state is unavailable.')
+                }
+                return value
               }
-              return {
-                mediaType: attachment.mediaType,
-                data: attachment.data,
-                ...(typeof attachment.name === 'string' && attachment.name !== '' ? { name: attachment.name } : {}),
+              let uploads = snapshotUploads()
+              const waitUntil = Date.now() + 15000
+              while (fileDescriptors.some(descriptor => uploads[descriptor.id]?.status === 'uploading')) {
+                if (signal?.aborted) throw signal.reason ?? new Error('Optimization cancelled')
+                if (Date.now() >= waitUntil) {
+                  throw draftAttachmentError('attachment-invalid', 'One or more file attachments are still uploading. Wait for the upload to finish and try again.')
+                }
+                await new Promise((resolve) => { setTimeout(resolve, 150) })
+                uploads = snapshotUploads()
               }
-            })
+              if (signal?.aborted) throw signal.reason ?? new Error('Optimization cancelled')
+              for (const descriptor of fileDescriptors) {
+                const upload = uploads[descriptor.id]
+                const name = typeof descriptor.file?.name === 'string' && descriptor.file.name !== ''
+                  ? descriptor.file.name
+                  : 'attachment'
+                if (upload === undefined) {
+                  throw draftAttachmentError('attachment-invalid', `File attachment "${name}" is not available for upload.`)
+                }
+                if (upload.status === 'error') {
+                  throw draftAttachmentError('attachment-invalid', `File attachment "${name}" could not be uploaded: ${upload.message || upload.reason || 'unknown error'}`)
+                }
+                if (upload.status !== 'ready' || typeof upload.receiptId !== 'string' || upload.receiptId === '') {
+                  throw draftAttachmentError('attachment-invalid', `File attachment "${name}" is not ready for parsing.`)
+                }
+                files.push({ receiptId: upload.receiptId })
+              }
+            }
+            return { images, files }
           }
           const loadModelCatalog = async () => {
             const api = scope.get('remote.models') ?? scope.remote.models
@@ -1224,7 +1335,7 @@ window.__ModuleLoader__.load({
           scope.slots.inject('conversation.input.activity', () => scope.slots.register({
             name: 'conversation.input.activity',
             locale: NS,
-            inject: () => ({ optimizePrompt, readDraftImages }),
+            inject: () => ({ optimizePrompt, readDraftAttachments }),
           }, OptimizePromptButton))
           scope.slots.inject('settings.section', () => scope.slots.register({
             name: 'settings.section',

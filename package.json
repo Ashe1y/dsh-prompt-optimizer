@@ -1,7 +1,7 @@
 {
   "name": "@ashe1y/dsh-prompt-optimizer",
   "version": "1.0.0",
-  "description": "Optimize the current composer prompt with the selected model, then replace the draft in place.",
+  "description": "Optimize the current composer prompt with the selected model, including attached images and locally extracted file content when requested.",
   "license": "MIT",
   "type": "module",
   "homepage": "https://github.com/Ashe1y/dsh-prompt-optimizer#readme",
@@ -21,6 +21,7 @@
   },
   "files": [
     "index.js",
+    "attachments.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
@@ -43,5 +44,8 @@
         "@deepseek-ai/dsh-api-remotes"
       ]
     }
+  },
+  "dependencies": {
+    "officeparser": "8.9.1"
   }
 }
