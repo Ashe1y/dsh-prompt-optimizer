@@ -11,8 +11,11 @@ window.__ModuleLoader__.load({
     const PREFERENCES_KEY = 'dsh.prompt-optimizer.preferences.v1'
     const HINT_TEXTAREA_MIN_HEIGHT = 40
     const HINT_TEXTAREA_MAX_HEIGHT = 200
+    const IMAGE_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+    const DRAFT_IMAGE_ERROR_CODES = new Set(['image-invalid', 'image-unavailable', 'image-unsupported'])
     const FAILURE_CODES = new Set([
       'empty-input', 'too-long', 'session-unavailable', 'model-unavailable', 'model-not-found', 'context-unavailable',
+      'image-invalid', 'image-unavailable', 'image-unsupported', 'model-unsupported-images', 'image-capability-unavailable',
       'timeout', 'truncated', 'empty-result', 'incomplete', 'failed',
     ])
 
@@ -30,12 +33,19 @@ window.__ModuleLoader__.load({
       success: '已优化并替换提示词',
       successContext: '已结合上下文优化并替换提示词',
       successContextTruncated: '已结合近期上下文优化并替换提示词（上下文超出上限，已截取最近部分）',
+      successImages: '已结合图片优化并替换提示词',
+      successContextImages: '已结合上下文和图片优化并替换提示词',
       'error.empty-input': '输入框是空的，先写点内容吧。',
       'error.too-long': '提示词过长（最多 {max} 个字符），请缩短后再试。',
       'error.session-unavailable': '当前会话暂不可用，无法优化。',
       'error.model-unavailable': '当前会话没有已选模型，请先选择模型。',
       'error.model-not-found': '已选的优化模型当前不可用，请在设置中重新选择，或改用“默认”。',
       'error.context-unavailable': '无法读取当前会话的上下文，未覆盖原提示词。请稍后重试，或在设置中关闭“注入上下文”后仅基于草稿优化。',
+      'error.image-invalid': '无法读取输入框中的图片，未覆盖原提示词：{message}',
+      'error.image-unavailable': '图片附件服务暂不可用，无法读取输入框中的图片，未覆盖原提示词：{message}',
+      'error.image-unsupported': '输入框中的图片格式不受支持，未覆盖原提示词。仅支持 PNG、JPEG、WebP 和 GIF，请移除或更换该图片后再试。',
+      'error.model-unsupported-images': '当前优化模型不支持图片输入，未覆盖原提示词。请在“优化模型”中选择支持图片输入的模型，或移除图片后再优化。',
+      'error.image-capability-unavailable': '无法确认当前优化模型是否支持图片输入，未覆盖原提示词：{message}',
       'error.timeout': '优化超时，请稍后重试。',
       'error.truncated': '模型输出达到长度上限，未覆盖原提示词。',
       'error.empty-result': '模型没有返回可用的优化结果，未覆盖原提示词。',
@@ -48,6 +58,7 @@ window.__ModuleLoader__.load({
       'error.references': '草稿包含引用或命令，未替换。',
       'error.model-changed': '模型选择已变化，优化结果未覆盖。请再次点击以使用当前模型优化。',
       'error.settings-changed': '注入上下文设置已变化，优化结果未覆盖。请再次点击以按新设置优化。',
+      'error.attachments-changed': '输入框附件已变化，优化结果未覆盖。请再次点击以按当前附件重新优化。',
       'settings.nav': '提示词优化',
       'settings.title': '提示词优化',
       'settings.lead': '以下设置会立即生效，并保存在此设备。',
@@ -94,12 +105,19 @@ window.__ModuleLoader__.load({
       success: 'Prompt optimized and draft replaced',
       successContext: 'Prompt optimized with conversation context and draft replaced',
       successContextTruncated: 'Prompt optimized with recent conversation context and draft replaced (context was trimmed to fit the limit)',
+      successImages: 'Prompt optimized with the attached image(s) and draft replaced',
+      successContextImages: 'Prompt optimized with conversation context and the attached image(s) and draft replaced',
       'error.empty-input': 'The prompt is empty. Enter something first.',
       'error.too-long': 'The prompt is too long (maximum {max} characters). Shorten it and try again.',
       'error.session-unavailable': 'The current session is unavailable, so the prompt cannot be optimized.',
       'error.model-unavailable': 'No model is selected for this session. Choose a model first.',
       'error.model-not-found': 'The selected optimization model is unavailable. Choose another model in Settings or switch back to Default.',
       'error.context-unavailable': 'Could not read the current session context, so the original prompt was kept. Try again shortly, or turn off “Inject context” in Settings to optimize from the draft alone.',
+      'error.image-invalid': 'Could not read the attached image(s), so the original prompt was kept: {message}',
+      'error.image-unavailable': 'The image attachment service is unavailable, so the attached image(s) could not be read and the original prompt was kept: {message}',
+      'error.image-unsupported': 'An attached image has an unsupported format, so the original prompt was kept. Only PNG, JPEG, WebP, and GIF are supported. Remove or replace the image and try again.',
+      'error.model-unsupported-images': 'The selected optimization model does not support image input, so the original prompt was kept. Choose an image-capable model under Optimization model, or remove the images and try again.',
+      'error.image-capability-unavailable': 'Could not check whether the selected optimization model supports images, so the original prompt was kept: {message}',
       'error.timeout': 'Optimization timed out. Try again shortly.',
       'error.truncated': 'The model response reached its length limit, so the original prompt was kept.',
       'error.empty-result': 'The model returned no usable optimized prompt, so the original was kept.',
@@ -112,6 +130,7 @@ window.__ModuleLoader__.load({
       'error.references': 'The draft contains references or commands, so it was not replaced.',
       'error.model-changed': 'The model selection changed, so the optimized text was not applied. Click again to optimize with the current model.',
       'error.settings-changed': 'The inject-context setting changed, so the optimized text was not applied. Click again to optimize with the new setting.',
+      'error.attachments-changed': 'The draft attachments changed, so the optimized text was not applied. Click again to optimize with the current attachments.',
       'settings.nav': 'Prompt optimizer',
       'settings.title': 'Prompt optimizer',
       'settings.lead': 'Changes apply immediately and are saved on this device.',
@@ -253,6 +272,26 @@ window.__ModuleLoader__.load({
 
     function unsupportedDraft(input) {
       return input.occurrences.length > 0 || input.draft.trimStart().startsWith('/')
+    }
+
+    function attachmentSignature(input) {
+      return Array.isArray(input.attachmentIds) ? input.attachmentIds.join('\u0000') : ''
+    }
+
+    function draftImageError(code, message) {
+      const error = new Error(message)
+      error.draftImageCode = code
+      return error
+    }
+
+    function isUnsupportedImageAttachment(attachment) {
+      if (attachment === null || typeof attachment !== 'object' || attachment.kind !== 'file') return false
+      const file = attachment.file
+      if (file === null || typeof file !== 'object') return false
+      const type = typeof file.type === 'string' ? file.type.toLowerCase() : ''
+      if (type.startsWith('image/')) return true
+      const name = typeof file.name === 'string' ? file.name.toLowerCase() : ''
+      return /\.(?:avif|bmp|heic|heif|ico|svgz?|tiff?)$/u.test(name)
     }
 
     function modelSignature(projection) {
@@ -399,7 +438,7 @@ window.__ModuleLoader__.load({
     `
 
     function OptimizePromptButton({
-      sessionId, inputActions, locked, onActiveChange, useInput, useProjection, optimizePrompt, t,
+      sessionId, inputActions, locked, onActiveChange, useInput, useProjection, optimizePrompt, readDraftImages, t,
     }) {
       const input = useInput(state => state)
       const modelSelection = useProjection('modelSelection')
@@ -482,13 +521,17 @@ window.__ModuleLoader__.load({
         const sourceOptimizerModel = before.prefs.optimizerModel
         const usesCurrentModel = sourceOptimizerModel === null
         const sourceInjectContext = before.prefs.injectContext
+        const sourceAttachmentSignature = attachmentSignature(before.input)
         try {
+          const sourceImages = await readDraftImages(before.input.attachmentIds, controller.signal)
+          if (run !== runRef.current) return
           const result = await optimizePrompt({
             sessionId: before.sessionId,
             text: source,
             longThinking: before.prefs.longThinking,
             modelOverride: sourceOptimizerModel === null ? null : { ...sourceOptimizerModel },
             injectContext: sourceInjectContext,
+            images: sourceImages,
           }, controller.signal)
           if (run !== runRef.current) return
           if (!result.ok) {
@@ -505,7 +548,9 @@ window.__ModuleLoader__.load({
               ? t('error.failed', { message })
               : code === 'too-long' || code === 'empty-input'
                 ? t(`error.${code}`, { max: MAX_PROMPT_CHARS })
-                : t(`error.${code}`)
+                : code === 'image-invalid' || code === 'image-unavailable' || code === 'image-capability-unavailable'
+                  ? t(`error.${code}`, { message })
+                  : t(`error.${code}`)
             showFeedback('error', text)
             return
           }
@@ -524,6 +569,10 @@ window.__ModuleLoader__.load({
             showFeedback('error', t('error.settings-changed'))
             return
           }
+          if (attachmentSignature(now.input) !== sourceAttachmentSignature) {
+            showFeedback('error', t('error.attachments-changed'), 9000)
+            return
+          }
           if (now.input.draftRev !== sourceRev || now.input.draft !== source) {
             showFeedback('error', t('error.stale'), 9000)
             return
@@ -533,19 +582,28 @@ window.__ModuleLoader__.load({
             return
           }
           now.inputActions.setDraft(value.text)
-          showFeedback('success', t(value.context?.messages > 0
-            ? (value.context.truncated ? 'successContextTruncated' : 'successContext')
-            : 'success'))
+          const usedContext = value.context?.messages > 0
+          const usedImages = value.images?.count > 0
+          showFeedback('success', t(usedImages
+            ? (usedContext ? 'successContextImages' : 'successImages')
+            : usedContext
+              ? (value.context.truncated ? 'successContextTruncated' : 'successContext')
+              : 'success'))
         } catch (error) {
           if (run !== runRef.current) return
-          showFeedback('error', t('error.transport', { message: error instanceof Error ? error.message : String(error) }), 9000)
+          const message = error instanceof Error ? error.message : String(error)
+          if (typeof error?.draftImageCode === 'string' && DRAFT_IMAGE_ERROR_CODES.has(error.draftImageCode)) {
+            showFeedback('error', t(`error.${error.draftImageCode}`, { message }), 9000)
+            return
+          }
+          showFeedback('error', t('error.transport', { message }), 9000)
         } finally {
           if (run === runRef.current) {
             abortRef.current = undefined
             setLoading(false)
           }
         }
-      }, [loading, optimizePrompt, t, showFeedback, clearFeedback])
+      }, [loading, optimizePrompt, readDraftImages, t, showFeedback, clearFeedback])
 
       if (!prefs.showButton) return null
 
@@ -1072,6 +1130,63 @@ window.__ModuleLoader__.load({
         const ui = ctx.inject(['remote.promptOptimizer', 'slots', 'locale'], (scope) => {
           scope.effect(() => scope.locale.register(NS, { zh, en }))
           const optimizePrompt = (request, signal) => scope.remote.promptOptimizer.optimize(request, signal)
+          const readDraftImages = async (attachmentIds, signal) => {
+            if (!Array.isArray(attachmentIds) || attachmentIds.length === 0) return []
+            if (signal?.aborted) throw signal.reason ?? new Error('Optimization cancelled')
+            const conversation = scope.get('conversation')
+            if (conversation === undefined || conversation === null
+              || typeof conversation.resolveDraftAttachments !== 'function'
+              || typeof conversation.serializeDraftAttachments !== 'function') {
+              throw draftImageError('image-unavailable', 'The client attachment service is unavailable.')
+            }
+            let descriptors
+            try {
+              descriptors = conversation.resolveDraftAttachments(attachmentIds)
+            } catch (error) {
+              throw draftImageError('image-invalid', error instanceof Error ? error.message : String(error))
+            }
+            if (!Array.isArray(descriptors) || descriptors.length !== attachmentIds.length) {
+              throw draftImageError('image-invalid', 'One or more draft attachments are no longer available.')
+            }
+            const images = []
+            for (const descriptor of descriptors) {
+              if (descriptor?.kind === 'image') images.push(descriptor)
+              else if (isUnsupportedImageAttachment(descriptor)) {
+                throw draftImageError('image-unsupported', 'The draft contains an image whose format is not supported.')
+              }
+            }
+            if (images.length === 0) return []
+            let serialized
+            try {
+              serialized = await conversation.serializeDraftAttachments(images.map(image => image.id))
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error)
+              throw draftImageError(
+                error?.name === 'UnsupportedImageMediaTypeError' ? 'image-unsupported' : 'image-invalid',
+                message,
+              )
+            }
+            if (signal?.aborted) throw signal.reason ?? new Error('Optimization cancelled')
+            const attachments = Array.isArray(serialized?.attachments) ? serialized.attachments : []
+            if (attachments.length !== images.length) {
+              throw draftImageError('image-invalid', 'The client could not encode every attached image.')
+            }
+            return attachments.map((attachment) => {
+              if (attachment === null || typeof attachment !== 'object' || attachment.type !== 'image'
+                || typeof attachment.mediaType !== 'string' || typeof attachment.data !== 'string'
+                || attachment.data === '') {
+                throw draftImageError('image-invalid', 'The client returned an invalid image payload.')
+              }
+              if (!IMAGE_MEDIA_TYPES.has(attachment.mediaType)) {
+                throw draftImageError('image-unsupported', 'The attachment has an unsupported image format.')
+              }
+              return {
+                mediaType: attachment.mediaType,
+                data: attachment.data,
+                ...(typeof attachment.name === 'string' && attachment.name !== '' ? { name: attachment.name } : {}),
+              }
+            })
+          }
           const loadModelCatalog = async () => {
             const api = scope.get('remote.models') ?? scope.remote.models
             if (api === undefined || api === null || typeof api.catalog !== 'function') {
@@ -1109,7 +1224,7 @@ window.__ModuleLoader__.load({
           scope.slots.inject('conversation.input.activity', () => scope.slots.register({
             name: 'conversation.input.activity',
             locale: NS,
-            inject: () => ({ optimizePrompt }),
+            inject: () => ({ optimizePrompt, readDraftImages }),
           }, OptimizePromptButton))
           scope.slots.inject('settings.section', () => scope.slots.register({
             name: 'settings.section',
