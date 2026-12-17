@@ -12,7 +12,7 @@ window.__ModuleLoader__.load({
     const HINT_TEXTAREA_MIN_HEIGHT = 40
     const HINT_TEXTAREA_MAX_HEIGHT = 200
     const FAILURE_CODES = new Set([
-      'empty-input', 'too-long', 'session-unavailable', 'model-unavailable', 'model-not-found',
+      'empty-input', 'too-long', 'session-unavailable', 'model-unavailable', 'model-not-found', 'context-unavailable',
       'timeout', 'truncated', 'empty-result', 'incomplete', 'failed',
     ])
 
@@ -28,11 +28,14 @@ window.__ModuleLoader__.load({
       hintReferences: '含引用或命令的草稿暂不支持优化',
       hintTooLong: '提示词过长（最多 {max} 个字符）',
       success: '已优化并替换提示词',
+      successContext: '已结合上下文优化并替换提示词',
+      successContextTruncated: '已结合近期上下文优化并替换提示词（上下文超出上限，已截取最近部分）',
       'error.empty-input': '输入框是空的，先写点内容吧。',
       'error.too-long': '提示词过长（最多 {max} 个字符），请缩短后再试。',
       'error.session-unavailable': '当前会话暂不可用，无法优化。',
       'error.model-unavailable': '当前会话没有已选模型，请先选择模型。',
       'error.model-not-found': '已选的优化模型当前不可用，请在设置中重新选择，或改用“默认”。',
+      'error.context-unavailable': '无法读取当前会话的上下文，未覆盖原提示词。请稍后重试，或在设置中关闭“注入上下文”后仅基于草稿优化。',
       'error.timeout': '优化超时，请稍后重试。',
       'error.truncated': '模型输出达到长度上限，未覆盖原提示词。',
       'error.empty-result': '模型没有返回可用的优化结果，未覆盖原提示词。',
@@ -44,6 +47,7 @@ window.__ModuleLoader__.load({
       'error.busy': '输入框当前不可编辑，未覆盖原提示词。',
       'error.references': '草稿包含引用或命令，未替换。',
       'error.model-changed': '模型选择已变化，优化结果未覆盖。请再次点击以使用当前模型优化。',
+      'error.settings-changed': '注入上下文设置已变化，优化结果未覆盖。请再次点击以按新设置优化。',
       'settings.nav': '提示词优化',
       'settings.title': '提示词优化',
       'settings.lead': '以下设置会立即生效，并保存在此设备。',
@@ -60,6 +64,9 @@ window.__ModuleLoader__.load({
       'settings.model.partial': '{count} 个提供方的模型列表未能加载。',
       'settings.model.notListed': '{provider} / {model}（当前不可用）',
       'settings.model.missing': '当前选择的模型不在可用列表中，请重新选择。',
+      'settings.context.group': '上下文',
+      'settings.context.label': '注入上下文',
+      'settings.context.description': '开启后，优化会读取当前会话最近的用户与助手文字消息，并结合这些上下文重写草稿；关闭时仅基于草稿本身优化。不包含系统提示、工具输出、附件或推理过程。',
       'settings.hint.group': '优化提示词提示功能',
       'settings.hint.showButton': '显示优化提示词按钮',
       'settings.hint.showButtonDescription': '在模型选择框与发送按钮之间显示星芒图标。关闭后输入框不再显示该入口，可随时在此重新开启。',
@@ -85,11 +92,14 @@ window.__ModuleLoader__.load({
       hintReferences: 'Drafts with references or commands are not supported yet',
       hintTooLong: 'Prompt is too long (maximum {max} characters)',
       success: 'Prompt optimized and draft replaced',
+      successContext: 'Prompt optimized with conversation context and draft replaced',
+      successContextTruncated: 'Prompt optimized with recent conversation context and draft replaced (context was trimmed to fit the limit)',
       'error.empty-input': 'The prompt is empty. Enter something first.',
       'error.too-long': 'The prompt is too long (maximum {max} characters). Shorten it and try again.',
       'error.session-unavailable': 'The current session is unavailable, so the prompt cannot be optimized.',
       'error.model-unavailable': 'No model is selected for this session. Choose a model first.',
       'error.model-not-found': 'The selected optimization model is unavailable. Choose another model in Settings or switch back to Default.',
+      'error.context-unavailable': 'Could not read the current session context, so the original prompt was kept. Try again shortly, or turn off “Inject context” in Settings to optimize from the draft alone.',
       'error.timeout': 'Optimization timed out. Try again shortly.',
       'error.truncated': 'The model response reached its length limit, so the original prompt was kept.',
       'error.empty-result': 'The model returned no usable optimized prompt, so the original was kept.',
@@ -101,6 +111,7 @@ window.__ModuleLoader__.load({
       'error.busy': 'The composer is not editable right now, so the draft was kept.',
       'error.references': 'The draft contains references or commands, so it was not replaced.',
       'error.model-changed': 'The model selection changed, so the optimized text was not applied. Click again to optimize with the current model.',
+      'error.settings-changed': 'The inject-context setting changed, so the optimized text was not applied. Click again to optimize with the new setting.',
       'settings.nav': 'Prompt optimizer',
       'settings.title': 'Prompt optimizer',
       'settings.lead': 'Changes apply immediately and are saved on this device.',
@@ -117,6 +128,9 @@ window.__ModuleLoader__.load({
       'settings.model.partial': 'The model list could not be loaded for {count} provider(s).',
       'settings.model.notListed': '{provider} / {model} (currently unavailable)',
       'settings.model.missing': 'The selected model is not in the available list. Choose another model.',
+      'settings.context.group': 'Context',
+      'settings.context.label': 'Inject context',
+      'settings.context.description': 'When on, optimization reads the most recent user and assistant text messages from this session as reference and uses them when rewriting the draft. When off, it uses only the draft. System prompts, tool output, attachments, and reasoning are not included.',
       'settings.hint.group': 'Optimize-prompt hint',
       'settings.hint.showButton': 'Show the optimize-prompt button',
       'settings.hint.showButtonDescription': 'Shows the sparkle icon between the model selector and the send button. Turn it off to hide the entry; you can turn it back on here at any time.',
@@ -264,6 +278,7 @@ window.__ModuleLoader__.load({
       const input = value !== null && typeof value === 'object' ? value : {}
       return {
         longThinking: input.longThinking === true,
+        injectContext: input.injectContext === true,
         showButton: input.showButton !== false,
         showHint: input.showHint !== false,
         optimizerModel: normalizeOptimizerModel(input.optimizerModel),
@@ -294,6 +309,7 @@ window.__ModuleLoader__.load({
         update(patch) {
           const next = normalizePreferences({ ...snapshot, ...patch })
           if (next.longThinking === snapshot.longThinking
+            && next.injectContext === snapshot.injectContext
             && next.showButton === snapshot.showButton
             && next.showHint === snapshot.showHint
             && sameOptimizerModel(next.optimizerModel, snapshot.optimizerModel)
@@ -465,12 +481,14 @@ window.__ModuleLoader__.load({
         const sourceModel = modelSignature(before.modelSelection)
         const sourceOptimizerModel = before.prefs.optimizerModel
         const usesCurrentModel = sourceOptimizerModel === null
+        const sourceInjectContext = before.prefs.injectContext
         try {
           const result = await optimizePrompt({
             sessionId: before.sessionId,
             text: source,
             longThinking: before.prefs.longThinking,
             modelOverride: sourceOptimizerModel === null ? null : { ...sourceOptimizerModel },
+            injectContext: sourceInjectContext,
           }, controller.signal)
           if (run !== runRef.current) return
           if (!result.ok) {
@@ -502,6 +520,10 @@ window.__ModuleLoader__.load({
             showFeedback('error', t('error.model-changed'))
             return
           }
+          if (now.prefs.injectContext !== sourceInjectContext) {
+            showFeedback('error', t('error.settings-changed'))
+            return
+          }
           if (now.input.draftRev !== sourceRev || now.input.draft !== source) {
             showFeedback('error', t('error.stale'), 9000)
             return
@@ -511,7 +533,9 @@ window.__ModuleLoader__.load({
             return
           }
           now.inputActions.setDraft(value.text)
-          showFeedback('success', t('success'))
+          showFeedback('success', t(value.context?.messages > 0
+            ? (value.context.truncated ? 'successContextTruncated' : 'successContext')
+            : 'success'))
         } catch (error) {
           if (run !== runRef.current) return
           showFeedback('error', t('error.transport', { message: error instanceof Error ? error.message : String(error) }), 9000)
@@ -975,6 +999,15 @@ window.__ModuleLoader__.load({
               value: prefs.optimizerModel,
               onChange: next => preferences.update({ optimizerModel: next }),
               loadModelCatalog,
+            }))),
+        h('section', { className: 'dsh-po-settings-group', 'aria-labelledby': `${id}-context` },
+          h('h3', { id: `${id}-context`, className: 'dsh-po-settings-group-title' }, t('settings.context.group')),
+          h('div', { className: 'dsh-po-settings-card' },
+            h(SettingsSwitchRow, {
+              title: t('settings.context.label'),
+              description: t('settings.context.description'),
+              checked: prefs.injectContext,
+              onChange: next => preferences.update({ injectContext: next }),
             }))),
         h('section', { className: 'dsh-po-settings-group', 'aria-labelledby': `${id}-long` },
           h('h3', { id: `${id}-long`, className: 'dsh-po-settings-group-title' }, t('settings.longThinking.group')),
