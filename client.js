@@ -4,13 +4,16 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { createPortal } = require('react-dom')
     const h = React.createElement
-    const { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } = React
+    const { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } = React
 
     const NS = 'promptOptimizer'
     const MAX_PROMPT_CHARS = 30000
     const PREFERENCES_KEY = 'dsh.prompt-optimizer.preferences.v1'
     const HINT_TEXTAREA_MIN_HEIGHT = 40
     const HINT_TEXTAREA_MAX_HEIGHT = 200
+    const FEEDBACK_FADE_IN_MS = 240
+    const FEEDBACK_FADE_OUT_MS = 480
+    const FEEDBACK_EXIT_FALLBACK_MS = FEEDBACK_FADE_OUT_MS + 120
     const IMAGE_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
     const DRAFT_ATTACHMENT_ERROR_CODES = new Set([
       'image-invalid', 'image-unavailable', 'image-unsupported',
@@ -25,10 +28,9 @@ window.__ModuleLoader__.load({
 
     const zh = {
       action: '优化提示词',
-      busy: '优化中…',
-      cancel: '取消优化',
+      busy: '正在优化中',
+      stop: '停止优化',
       hintReady: '重写并覆盖草稿（会额外调用一次模型）',
-      hintCancel: '点击取消优化',
       hintEmpty: '先输入要优化的提示词',
       hintBusy: '请等待当前输入提交完成',
       hintLocked: '当前输入框已锁定',
@@ -96,7 +98,7 @@ window.__ModuleLoader__.load({
       'settings.hint.showButton': '显示优化提示词按钮',
       'settings.hint.showButtonDescription': '在模型选择框与发送按钮之间显示星芒图标。关闭后输入框不再显示该入口，可随时在此重新开启。',
       'settings.hint.showHint': '悬停时显示文字',
-      'settings.hint.showHintDescription': '鼠标移入图标时显示提示文字；关闭后只保留图标。',
+      'settings.hint.showHintDescription': '鼠标移入图标时显示提示文字；关闭后空闲时只保留图标，优化进行中的状态提示仍会显示。',
       'settings.hint.text': '提示文字',
       'settings.hint.textDescription': '自定义悬停时显示的文字；留空时使用默认的“优化提示词”。',
       'settings.hint.lengthWarning': '文字过长可能影响显示效果，建议保持简洁。',
@@ -108,9 +110,8 @@ window.__ModuleLoader__.load({
     const en = {
       action: 'Optimize prompt',
       busy: 'Optimizing…',
-      cancel: 'Cancel optimization',
+      stop: 'Stop optimizing',
       hintReady: 'Rewrite and replace the draft (one extra model request)',
-      hintCancel: 'Click to cancel optimization',
       hintEmpty: 'Enter a prompt to optimize first',
       hintBusy: 'Wait for the current message to finish',
       hintLocked: 'The composer is locked',
@@ -178,7 +179,7 @@ window.__ModuleLoader__.load({
       'settings.hint.showButton': 'Show the optimize-prompt button',
       'settings.hint.showButtonDescription': 'Shows the sparkle icon between the model selector and the send button. Turn it off to hide the entry; you can turn it back on here at any time.',
       'settings.hint.showHint': 'Show text on hover',
-      'settings.hint.showHintDescription': 'Shows a text hint when the pointer moves over the icon. When off, only the icon remains.',
+      'settings.hint.showHintDescription': 'Shows a text hint when the pointer moves over the icon. When off, only the icon remains while idle; in-progress optimization status still appears.',
       'settings.hint.text': 'Hint text',
       'settings.hint.textDescription': 'Customize the text shown on hover. Leave it empty to use the default “Optimize prompt”.',
       'settings.hint.lengthWarning': 'Very long text may display poorly. Keep it concise.',
@@ -217,7 +218,27 @@ window.__ModuleLoader__.load({
       }],
     }
 
-    function SparkleIcon({ size = 16 }) {
+    const MAIN_STAR_PATH = 'M6.35 1.9c.22-.55 1-.55 1.22 0l.88 2.2c.09.23.27.41.5.5l2.2.88c.55.22.55 1 0 1.22l-2.2.88a.9.9 0 0 0-.5.5l-.88 2.2c-.22.55-1 .55-1.22 0l-.88-2.2a.9.9 0 0 0-.5-.5l-2.2-.88c-.55-.22-.55-1 0-1.22l2.2-.88a.9.9 0 0 0 .5-.5l.88-2.2Z'
+    const SMALL_STAR_PATH = 'M11.65 9.3c.16-.4.73-.4.89 0l.4 1a.6.6 0 0 0 .32.32l1 .4c.4.16.4.73 0 .89l-1 .4a.6.6 0 0 0-.32.32l-.4 1c-.16.4-.73.4-.89 0l-.4-1a.6.6 0 0 0-.32-.32l-1-.4c-.4-.16-.4-.73 0-.89l1-.4a.6.6 0 0 0 .32-.32l.4-1Z'
+    const STAR_QUARTER_CLIP_ID = 'dsh-prompt-optimizer-quarter-clip'
+    /*
+     * The main star is centred on (6.96, 6.09). Its four concave notches sit
+     * on the diagonals through that centre, so oversized 90 degree wedges cut
+     * the silhouette into four equal lobes (one per corner), clockwise from
+     * the top one. The wedges are clipped to the star outline before painting,
+     * which lights a full quarter of the shape rather than a dot on its tip.
+     */
+    const STAR_QUARTERS = [
+      ['top', '6.96,6.09 18.96,-5.91 -5.04,-5.91'],
+      ['right', '6.96,6.09 18.96,18.09 18.96,-5.91'],
+      ['bottom', '6.96,6.09 -5.04,18.09 18.96,18.09'],
+      ['left', '6.96,6.09 -5.04,-5.91 -5.04,18.09'],
+    ]
+
+    function SparkleIcon({ size = 16, loading = false }) {
+      const mainShapeProps = loading
+        ? { fill: 'none', stroke: 'currentColor', strokeWidth: 1.1, strokeLinejoin: 'round' }
+        : { fill: 'currentColor' }
       return h('svg', {
         className: 'dsh-prompt-optimizer-icon',
         width: size,
@@ -228,34 +249,31 @@ window.__ModuleLoader__.load({
         'aria-hidden': true,
         focusable: false,
       },
+      loading ? h('defs', null,
+        h('clipPath', { id: STAR_QUARTER_CLIP_ID },
+          h('path', { d: MAIN_STAR_PATH }))) : null,
       h('path', {
-        d: 'M6.35 1.9c.22-.55 1-.55 1.22 0l.88 2.2c.09.23.27.41.5.5l2.2.88c.55.22.55 1 0 1.22l-2.2.88a.9.9 0 0 0-.5.5l-.88 2.2c-.22.55-1 .55-1.22 0l-.88-2.2a.9.9 0 0 0-.5-.5l-2.2-.88c-.55-.22-.55-1 0-1.22l2.2-.88a.9.9 0 0 0 .5-.5l.88-2.2Z',
-        fill: 'currentColor',
+        className: 'dsh-prompt-optimizer-star-main',
+        d: MAIN_STAR_PATH,
+        ...mainShapeProps,
       }),
       h('path', {
-        d: 'M11.65 9.3c.16-.4.73-.4.89 0l.4 1a.6.6 0 0 0 .32.32l1 .4c.4.16.4.73 0 .89l-1 .4a.6.6 0 0 0-.32.32l-.4 1c-.16.4-.73.4-.89 0l-.4-1a.6.6 0 0 0-.32-.32l-1-.4c-.4-.16-.4-.73 0-.89l1-.4a.6.6 0 0 0 .32-.32l.4-1Z',
+        className: 'dsh-prompt-optimizer-star-small',
+        d: SMALL_STAR_PATH,
         fill: 'currentColor',
         opacity: '0.72',
-      }))
-    }
-
-    function SpinnerIcon() {
-      return h('svg', {
-        className: 'dsh-prompt-optimizer-spinner',
-        width: 14,
-        height: 14,
-        viewBox: '0 0 16 16',
-        fill: 'none',
-        style: { display: 'block', flex: 'none' },
-        'aria-hidden': true,
-        focusable: false,
-      }, h('circle', {
-        cx: 8, cy: 8, r: 5.5,
-        stroke: 'currentColor', strokeOpacity: 0.28, strokeWidth: 1.6,
-      }), h('path', {
-        d: 'M8 2.5A5.5 5.5 0 0 1 13.5 8',
-        stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round',
-      }))
+      }),
+      loading ? h('g', {
+        className: 'dsh-prompt-optimizer-quarter-layer',
+        clipPath: `url(#${STAR_QUARTER_CLIP_ID})`,
+      },
+        STAR_QUARTERS.map(([corner, points]) => h('polygon', {
+          key: corner,
+          className: 'dsh-prompt-optimizer-quarter',
+          'data-corner': corner,
+          points,
+          fill: 'currentColor',
+        }))) : null)
     }
 
     function ChevronIcon() {
@@ -390,6 +408,51 @@ window.__ModuleLoader__.load({
       }
     })()
 
+    /*
+     * Conversation slots are session-scoped and remount when the user switches
+     * conversations. Keep the in-flight request and its result outside that
+     * component lifetime, keyed by the session that started it, so an unmount
+     * only detaches the progress UI. A mounted button for the same session
+     * validates and applies the settled result; otherwise it waits in the map
+     * until that conversation is shown again.
+     */
+    const optimizeJobs = new Map()
+    const optimizeJobSubscribers = new Map()
+
+    function subscribeOptimizeJob(sessionId, listener) {
+      let listeners = optimizeJobSubscribers.get(sessionId)
+      if (listeners === undefined) {
+        listeners = new Set()
+        optimizeJobSubscribers.set(sessionId, listeners)
+      }
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+        if (listeners.size === 0 && optimizeJobSubscribers.get(sessionId) === listeners) {
+          optimizeJobSubscribers.delete(sessionId)
+        }
+      }
+    }
+
+    function notifyOptimizeJob(sessionId) {
+      const listeners = optimizeJobSubscribers.get(sessionId)
+      if (listeners === undefined) return
+      for (const listener of [...listeners]) {
+        try {
+          listener()
+        } catch (error) {
+          console.error('prompt-optimizer: optimization job listener failed:', error)
+        }
+      }
+    }
+
+    function cancelAllOptimizeJobs() {
+      const jobs = [...optimizeJobs.values()]
+      optimizeJobs.clear()
+      optimizeJobSubscribers.clear()
+      for (const job of jobs) job.controller.abort()
+    }
+
     const styles = `
       .dsh-prompt-optimizer-root { position: relative; display: inline-flex; align-items: center; flex: none; }
       .dsh-prompt-optimizer-button {
@@ -411,22 +474,53 @@ window.__ModuleLoader__.load({
         outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px;
       }
       .dsh-prompt-optimizer-button[aria-disabled='true'] { opacity: 0.46; cursor: default; }
-      .dsh-prompt-optimizer-button[data-loading='true'] { opacity: 1; cursor: pointer; }
-      .dsh-prompt-optimizer-root[data-loading='true'] { flex: 1; min-width: 0; }
-      .dsh-prompt-optimizer-root[data-loading='true'] .dsh-prompt-optimizer-button {
-        flex: 1; width: auto; justify-content: flex-start; gap: 8px; padding: 0 12px;
-        border-color: var(--dsw-alias-border-l1); color: var(--dsw-alias-label-primary);
+      .dsh-prompt-optimizer-button[data-loading='true'] {
+        opacity: 1; cursor: pointer;
+        color: var(--dsw-alias-label-primary);
         background: var(--dsw-alias-bg-layer-2);
+        border-color: var(--dsw-alias-border-l2);
       }
-      .dsh-prompt-optimizer-cancel-hint {
-        margin-left: auto; padding-left: 12px; color: var(--dsw-alias-label-secondary);
-        font-weight: 400; white-space: nowrap;
+      .dsh-prompt-optimizer-icon { display: block; flex: none; }
+      .dsh-prompt-optimizer-star-small { transform-box: fill-box; transform-origin: center; }
+      .dsh-prompt-optimizer-button[data-loading='true'] .dsh-prompt-optimizer-star-small {
+        animation: dsh-prompt-optimizer-star-spin 1500ms linear infinite;
       }
-      .dsh-prompt-optimizer-icon, .dsh-prompt-optimizer-spinner { display: block; flex: none; }
-      .dsh-prompt-optimizer-spinner { animation: dsh-prompt-optimizer-spin 800ms linear infinite; }
-      @keyframes dsh-prompt-optimizer-spin { to { transform: rotate(360deg); } }
-      @media (prefers-reduced-motion: reduce) {
-        .dsh-prompt-optimizer-spinner { animation-duration: 2400ms; }
+      @keyframes dsh-prompt-optimizer-star-spin {
+        0% { transform: rotate(0deg); animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1); }
+        66.667%, 100% { transform: rotate(360deg); }
+      }
+      .dsh-prompt-optimizer-quarter-layer {
+        --dsh-po-quarter-duration: 500ms;
+        pointer-events: none;
+      }
+      .dsh-prompt-optimizer-quarter {
+        opacity: 0;
+        animation: dsh-prompt-optimizer-quarter-light var(--dsh-po-quarter-duration) linear infinite;
+      }
+      .dsh-prompt-optimizer-quarter[data-corner='right'] {
+        animation-delay: calc(var(--dsh-po-quarter-duration) * 0.25);
+      }
+      .dsh-prompt-optimizer-quarter[data-corner='bottom'] {
+        animation-delay: calc(var(--dsh-po-quarter-duration) * 0.5);
+      }
+      .dsh-prompt-optimizer-quarter[data-corner='left'] {
+        animation-delay: calc(var(--dsh-po-quarter-duration) * 0.75);
+      }
+      /*
+       * Each light eases in from transparent and eases back out after its
+       * 100% -> 75% -> 50% trail. The short ramps soften the hand-off from
+       * one corner to the next without changing the 500ms clockwise loop.
+       */
+      @keyframes dsh-prompt-optimizer-quarter-light {
+        0% { opacity: 0; }
+        5% { opacity: 1; }
+        20% { opacity: 1; }
+        25% { opacity: 0.75; }
+        45% { opacity: 0.75; }
+        50% { opacity: 0.5; }
+        70% { opacity: 0.5; }
+        80% { opacity: 0; }
+        100% { opacity: 0; }
       }
       .dsh-prompt-optimizer-feedback {
         position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 20;
@@ -434,8 +528,15 @@ window.__ModuleLoader__.load({
         border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px;
         background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary);
         font-size: 12px; font-weight: 400; line-height: 17px; white-space: normal; overflow-wrap: anywhere;
-        text-align: left;
+        text-align: left; opacity: 1;
+        animation: dsh-prompt-optimizer-feedback-in ${FEEDBACK_FADE_IN_MS}ms ease-out both;
       }
+      .dsh-prompt-optimizer-feedback[data-closing='true'] {
+        opacity: 0; pointer-events: none;
+        animation: dsh-prompt-optimizer-feedback-out ${FEEDBACK_FADE_OUT_MS}ms ease both;
+      }
+      @keyframes dsh-prompt-optimizer-feedback-in { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes dsh-prompt-optimizer-feedback-out { from { opacity: 1; } to { opacity: 0; } }
       .dsh-prompt-optimizer-feedback[data-level='error'] { color: var(--dsw-alias-state-error-primary); }
       .dsh-prompt-optimizer-hint {
         position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 19;
@@ -452,16 +553,40 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 400; line-height: 15px;
       }
       .dsh-prompt-optimizer-root:hover .dsh-prompt-optimizer-hint,
-      .dsh-prompt-optimizer-button:focus-visible + .dsh-prompt-optimizer-hint {
+      .dsh-prompt-optimizer-button:focus-visible + .dsh-prompt-optimizer-hint,
+      .dsh-prompt-optimizer-hint[data-loading='true'] {
         opacity: 1; visibility: visible; transform: none; transition-delay: 0s;
       }
-      @container (max-width: 480px) {
-        .dsh-prompt-optimizer-cancel-hint { display: none; }
-      }
+      .dsh-prompt-optimizer-hint[data-loading='true'] { transition: none; }
       @media (prefers-reduced-motion: reduce) {
         .dsh-prompt-optimizer-hint { transition: none; }
+        .dsh-prompt-optimizer-quarter-layer { --dsh-po-quarter-duration: 1000ms; }
+        .dsh-prompt-optimizer-button[data-loading='true'] .dsh-prompt-optimizer-star-small { animation-duration: 2400ms; }
+        .dsh-prompt-optimizer-feedback,
+        .dsh-prompt-optimizer-feedback[data-closing='true'] { animation: none; }
       }
     `
+
+    function feedbackReducer(state, action) {
+      switch (action.type) {
+        case 'show':
+          return {
+            phase: 'visible',
+            level: action.level,
+            text: action.text,
+            dismissAfter: action.dismissAfter,
+            revision: state.revision + 1,
+          }
+        case 'hide':
+          return state.phase === 'visible' ? { ...state, phase: 'closing' } : state
+        case 'remove':
+          return state.phase === 'closing' ? { ...state, phase: 'hidden' } : state
+        case 'reset':
+          return state.phase === 'hidden' ? state : { ...state, phase: 'hidden' }
+        default:
+          return state
+      }
+    }
 
     function OptimizePromptButton({
       sessionId, inputActions, locked, onActiveChange, useInput, useProjection, optimizePrompt, readDraftAttachments, t,
@@ -469,45 +594,172 @@ window.__ModuleLoader__.load({
       const input = useInput(state => state)
       const modelSelection = useProjection('modelSelection')
       const prefs = useSyncExternalStore(preferences.subscribe, preferences.getSnapshot, preferences.getSnapshot)
-      const [loading, setLoading] = useState(false)
-      const [feedback, setFeedback] = useState(undefined)
+      const [loading, setLoading] = useState(() => {
+        const job = optimizeJobs.get(sessionId)
+        return job !== undefined && job.state === 'running'
+      })
+      const [hovering, setHovering] = useState(false)
+      const [feedback, dispatchFeedback] = useReducer(feedbackReducer, {
+        phase: 'hidden', level: 'success', text: '', dismissAfter: 0, revision: 0,
+      })
       const latest = useRef({ input, locked, sessionId, inputActions, modelSelection, prefs })
-      const runRef = useRef(0)
-      const abortRef = useRef(undefined)
-      const feedbackTimer = useRef(undefined)
+      const feedbackSessionRef = useRef(sessionId)
       latest.current = { input, locked, sessionId, inputActions, modelSelection, prefs }
       useLayoutEffect(() => {
-        onActiveChange(loading && prefs.showButton)
+        // Keep the logo in its usual toolbar slot while loading. Reporting the
+        // slot as active makes the host replace the composer toolbar with an
+        // expanded activity layout, which moves the status to the far left.
+        onActiveChange(false)
         return () => { onActiveChange(false) }
-      }, [loading, prefs.showButton, onActiveChange])
+      }, [onActiveChange])
 
       const clearFeedback = useCallback(() => {
-        if (feedbackTimer.current !== undefined) {
-          clearTimeout(feedbackTimer.current)
-          feedbackTimer.current = undefined
-        }
-        setFeedback(undefined)
+        dispatchFeedback({ type: 'hide' })
+      }, [])
+      const resetFeedback = useCallback(() => {
+        dispatchFeedback({ type: 'reset' })
       }, [])
       const showFeedback = useCallback((level, text, autoDismissMs) => {
-        if (feedbackTimer.current !== undefined) clearTimeout(feedbackTimer.current)
-        setFeedback({ level, text })
         const delay = autoDismissMs ?? (level === 'error' ? 9000 : 4200)
-        feedbackTimer.current = setTimeout(() => { feedbackTimer.current = undefined; setFeedback(undefined) }, delay)
+        dispatchFeedback({ type: 'show', level, text, dismissAfter: delay })
       }, [])
 
       useEffect(() => {
-        clearFeedback()
-        setLoading(false)
-        return () => {
-          runRef.current += 1
-          abortRef.current?.abort()
-          abortRef.current = undefined
-          if (feedbackTimer.current !== undefined) {
-            clearTimeout(feedbackTimer.current)
-            feedbackTimer.current = undefined
-          }
+        if (feedback.phase !== 'visible') return
+        const timer = setTimeout(() => { dispatchFeedback({ type: 'hide' }) }, feedback.dismissAfter)
+        return () => { clearTimeout(timer) }
+      }, [feedback.phase, feedback.dismissAfter, feedback.revision])
+
+      useEffect(() => {
+        if (feedback.phase !== 'closing') return
+        const timer = setTimeout(() => { dispatchFeedback({ type: 'remove' }) }, FEEDBACK_EXIT_FALLBACK_MS)
+        return () => { clearTimeout(timer) }
+      }, [feedback.phase, feedback.revision])
+
+      const handleFeedbackAnimationEnd = useCallback((event) => {
+        if (event.target !== event.currentTarget) return
+        if (event.animationName !== 'dsh-prompt-optimizer-feedback-out') return
+        dispatchFeedback({ type: 'remove' })
+      }, [])
+
+      /*
+       * Process a job only in the mounted component for its own session. Using
+       * the current props here is important: when the user returns, the draft,
+       * model, settings, and inputActions must be read from that fresh mount.
+       */
+      const syncJob = useCallback((forSessionId) => {
+        if (latest.current.sessionId !== forSessionId) return
+        const job = optimizeJobs.get(forSessionId)
+        if (job === undefined) {
+          setLoading(false)
+          return
         }
-      }, [sessionId, clearFeedback])
+        if (job.state === 'running') {
+          setLoading(true)
+          return
+        }
+
+        // Claim the settled job before validation so it is handled exactly once.
+        optimizeJobs.delete(forSessionId)
+        setLoading(false)
+        const now = latest.current
+        if (!now.prefs.showButton) return
+        const outcome = job.outcome
+        if (outcome === undefined) return
+        if (outcome.type === 'error') {
+          const error = outcome.error
+          const message = error instanceof Error ? error.message : String(error)
+          if (typeof error?.draftAttachmentCode === 'string' && DRAFT_ATTACHMENT_ERROR_CODES.has(error.draftAttachmentCode)) {
+            showFeedback('error', t(`error.${error.draftAttachmentCode}`, { message }), 9000)
+            return
+          }
+          showFeedback('error', t('error.transport', { message }), 9000)
+          return
+        }
+
+        const result = outcome.result
+        if (!result.ok) {
+          if (result.error?.code === 'gateway/cancelled') return
+          showFeedback('error', t('error.transport', { message: result.error?.message ?? '' }), 9000)
+          return
+        }
+        const value = result.value
+        if (!value.ok) {
+          const code = typeof value.code === 'string' && FAILURE_CODES.has(value.code) ? value.code : 'unknown'
+          const message = value.message || ''
+          const text = code === 'failed'
+            ? t('error.failed', { message })
+            : code === 'too-long' || code === 'empty-input'
+              ? t(`error.${code}`, { max: MAX_PROMPT_CHARS })
+              : code === 'image-invalid' || code === 'image-unavailable' || code === 'image-capability-unavailable'
+                || code === 'attachment-invalid' || code === 'attachment-unavailable'
+                || code === 'attachment-unsupported' || code === 'attachment-too-large'
+                ? t(`error.${code}`, { message })
+                : t(`error.${code}`)
+          showFeedback('error', text)
+          return
+        }
+        const source = job.source
+        if (now.input.phase !== 'plain' || now.locked) {
+          showFeedback('error', t('error.busy'), 9000)
+          return
+        }
+        if ((source.usesCurrentModel && source.modelKnown && modelSignature(now.modelSelection) !== source.model)
+          || !sameOptimizerModel(now.prefs.optimizerModel, source.optimizerModel)) {
+          showFeedback('error', t('error.model-changed'))
+          return
+        }
+        if (now.prefs.injectContext !== source.injectContext || now.prefs.parseFiles !== source.parseFiles) {
+          showFeedback('error', t('error.settings-changed'))
+          return
+        }
+        if (attachmentSignature(now.input) !== source.attachmentSignature) {
+          showFeedback('error', t('error.attachments-changed'), 9000)
+          return
+        }
+        // A remounted session may have a fresh input shell whose draftRev starts
+        // over. In that case the unchanged draft text and attachments are the
+        // available identity; within one live shell, draftRev still detects edits.
+        const sameInputShell = now.inputActions === source.inputActions
+        if (now.input.draft !== source.text || (sameInputShell && now.input.draftRev !== source.draftRev)) {
+          showFeedback('error', t('error.stale'), 9000)
+          return
+        }
+        if (unsupportedDraft(now.input)) {
+          showFeedback('error', t('error.references'), 9000)
+          return
+        }
+        now.inputActions.setDraft(value.text)
+        const usedContext = value.context?.messages > 0
+        const usedImages = value.images?.count > 0
+        const usedFiles = value.files?.count > 0
+        const fileWarnings = usedFiles && typeof value.files.warnings === 'number' ? value.files.warnings : 0
+        let successText
+        if (usedFiles) {
+          successText = t('successFiles')
+          if (fileWarnings > 0) successText += ` ${t('successFileWarnings', { count: fileWarnings })}`
+        } else if (usedImages) {
+          successText = t(usedContext ? 'successContextImages' : 'successImages')
+        } else {
+          successText = usedContext
+            ? t(value.context.truncated ? 'successContextTruncated' : 'successContext')
+            : t('success')
+        }
+        showFeedback('success', successText, fileWarnings > 0 ? 9000 : undefined)
+      }, [showFeedback, t])
+
+      useEffect(() => {
+        // A real session switch remounts this component. The identity check also
+        // covers a reused component and keeps feedback belonging to the old session.
+        if (feedbackSessionRef.current !== sessionId) {
+          feedbackSessionRef.current = sessionId
+          setHovering(false)
+          clearFeedback()
+        }
+        const unsubscribe = subscribeOptimizeJob(sessionId, () => { syncJob(sessionId) })
+        syncJob(sessionId)
+        return unsubscribe
+      }, [sessionId, syncJob, clearFeedback])
 
       const hasDraft = input.draft.trim() !== ''
       const hasUnsupported = unsupportedDraft(input)
@@ -521,132 +773,84 @@ window.__ModuleLoader__.load({
       else if (!hasDraft) disabledHint = t('hintEmpty')
       else if (hasUnsupported) disabledHint = t('hintReferences')
       else if (tooLong) disabledHint = t('hintTooLong', { max: MAX_PROMPT_CHARS })
-      const accessibleLabel = loading ? t('cancel') : blocked ? `${hintText}：${disabledHint}` : hintText
+      const accessibleLabel = loading ? t('stop') : blocked ? `${hintText}：${disabledHint}` : hintText
 
       const onClick = useCallback(async () => {
-        if (loading) {
-          runRef.current += 1
-          abortRef.current?.abort()
-          abortRef.current = undefined
-          setLoading(false)
-          clearFeedback()
-          return
-        }
         const before = latest.current
-        if (!before.prefs.showButton || before.locked || before.input.phase !== 'plain' || before.input.draft.trim() === ''
-          || unsupportedDraft(before.input) || before.input.draft.length > MAX_PROMPT_CHARS) return
-        const run = ++runRef.current
-        const controller = new AbortController()
-        abortRef.current = controller
-        clearFeedback()
-        setLoading(true)
-        const source = before.input.draft
-        const sourceRev = before.input.draftRev
-        const sourceModelKnown = before.modelSelection !== undefined
-        const sourceModel = modelSignature(before.modelSelection)
-        const sourceOptimizerModel = before.prefs.optimizerModel
-        const usesCurrentModel = sourceOptimizerModel === null
-        const sourceInjectContext = before.prefs.injectContext
-        const sourceParseFiles = before.prefs.parseFiles
-        const sourceAttachmentSignature = attachmentSignature(before.input)
-        try {
-          const sourceAttachments = await readDraftAttachments(
-            before.input.attachmentIds,
-            sourceParseFiles,
-            controller.signal,
-          )
-          if (run !== runRef.current) return
-          const result = await optimizePrompt({
-            sessionId: before.sessionId,
-            text: source,
-            longThinking: before.prefs.longThinking,
-            modelOverride: sourceOptimizerModel === null ? null : { ...sourceOptimizerModel },
-            injectContext: sourceInjectContext,
-            images: sourceAttachments.images,
-            files: sourceAttachments.files,
-          }, controller.signal)
-          if (run !== runRef.current) return
-          if (!result.ok) {
-            const code = result.error?.code === 'gateway/cancelled' ? 'cancelled' : 'transport'
-            if (code === 'cancelled') return
-            showFeedback('error', t('error.transport', { message: result.error?.message ?? '' }), 9000)
-            return
-          }
-          const value = result.value
-          if (!value.ok) {
-            const code = typeof value.code === 'string' && FAILURE_CODES.has(value.code) ? value.code : 'unknown'
-            const message = value.message || ''
-            const text = code === 'failed'
-              ? t('error.failed', { message })
-              : code === 'too-long' || code === 'empty-input'
-                ? t(`error.${code}`, { max: MAX_PROMPT_CHARS })
-                : code === 'image-invalid' || code === 'image-unavailable' || code === 'image-capability-unavailable'
-                  || code === 'attachment-invalid' || code === 'attachment-unavailable'
-                  || code === 'attachment-unsupported' || code === 'attachment-too-large'
-                  ? t(`error.${code}`, { message })
-                  : t(`error.${code}`)
-            showFeedback('error', text)
-            return
-          }
-          const now = latest.current
-          if (!now.prefs.showButton) return
-          if (now.sessionId !== before.sessionId || now.input.phase !== 'plain' || now.locked) {
-            showFeedback('error', t('error.busy'), 9000)
-            return
-          }
-          if ((usesCurrentModel && sourceModelKnown && modelSignature(now.modelSelection) !== sourceModel)
-            || !sameOptimizerModel(now.prefs.optimizerModel, sourceOptimizerModel)) {
-            showFeedback('error', t('error.model-changed'))
-            return
-          }
-          if (now.prefs.injectContext !== sourceInjectContext || now.prefs.parseFiles !== sourceParseFiles) {
-            showFeedback('error', t('error.settings-changed'))
-            return
-          }
-          if (attachmentSignature(now.input) !== sourceAttachmentSignature) {
-            showFeedback('error', t('error.attachments-changed'), 9000)
-            return
-          }
-          if (now.input.draftRev !== sourceRev || now.input.draft !== source) {
-            showFeedback('error', t('error.stale'), 9000)
-            return
-          }
-          if (unsupportedDraft(now.input)) {
-            showFeedback('error', t('error.references'), 9000)
-            return
-          }
-          now.inputActions.setDraft(value.text)
-          const usedContext = value.context?.messages > 0
-          const usedImages = value.images?.count > 0
-          const usedFiles = value.files?.count > 0
-          const fileWarnings = usedFiles && typeof value.files.warnings === 'number' ? value.files.warnings : 0
-          let successText
-          if (usedFiles) {
-            successText = t('successFiles')
-            if (fileWarnings > 0) successText += ` ${t('successFileWarnings', { count: fileWarnings })}`
-          } else if (usedImages) {
-            successText = t(usedContext ? 'successContextImages' : 'successImages')
+        const activeSessionId = before.sessionId
+        const currentJob = optimizeJobs.get(activeSessionId)
+        if (loading || currentJob?.state === 'running') {
+          if (currentJob !== undefined) {
+            // Cancel removes ownership first so a rejected request cannot
+            // settle the job after the user has explicitly cancelled it.
+            optimizeJobs.delete(activeSessionId)
+            currentJob.controller.abort()
+            notifyOptimizeJob(activeSessionId)
+            resetFeedback()
           } else {
-            successText = usedContext
-              ? t(value.context.truncated ? 'successContextTruncated' : 'successContext')
-              : t('success')
-          }
-          showFeedback('success', successText, fileWarnings > 0 ? 9000 : undefined)
-        } catch (error) {
-          if (run !== runRef.current) return
-          const message = error instanceof Error ? error.message : String(error)
-          if (typeof error?.draftAttachmentCode === 'string' && DRAFT_ATTACHMENT_ERROR_CODES.has(error.draftAttachmentCode)) {
-            showFeedback('error', t(`error.${error.draftAttachmentCode}`, { message }), 9000)
-            return
-          }
-          showFeedback('error', t('error.transport', { message }), 9000)
-        } finally {
-          if (run === runRef.current) {
-            abortRef.current = undefined
             setLoading(false)
           }
+          return
         }
-      }, [loading, optimizePrompt, readDraftAttachments, t, showFeedback, clearFeedback])
+        if (currentJob?.state === 'settled') {
+          syncJob(activeSessionId)
+          return
+        }
+        if (!before.prefs.showButton || before.locked || before.input.phase !== 'plain' || before.input.draft.trim() === ''
+          || unsupportedDraft(before.input) || before.input.draft.length > MAX_PROMPT_CHARS) return
+        const source = {
+          text: before.input.draft,
+          draftRev: before.input.draftRev,
+          inputActions: before.inputActions,
+          attachmentIds: [...before.input.attachmentIds],
+          modelKnown: before.modelSelection !== undefined,
+          model: modelSignature(before.modelSelection),
+          optimizerModel: before.prefs.optimizerModel,
+          usesCurrentModel: before.prefs.optimizerModel === null,
+          injectContext: before.prefs.injectContext,
+          parseFiles: before.prefs.parseFiles,
+          attachmentSignature: attachmentSignature(before.input),
+        }
+        const job = {
+          sessionId: activeSessionId,
+          controller: new AbortController(),
+          state: 'running',
+          outcome: undefined,
+          source,
+        }
+        optimizeJobs.set(activeSessionId, job)
+        resetFeedback()
+        notifyOptimizeJob(activeSessionId)
+        void (async () => {
+          let outcome
+          try {
+            const sourceAttachments = await readDraftAttachments(
+              source.attachmentIds,
+              source.parseFiles,
+              job.controller.signal,
+            )
+            if (optimizeJobs.get(activeSessionId) !== job) return
+            const result = await optimizePrompt({
+              sessionId: activeSessionId,
+              text: source.text,
+              longThinking: before.prefs.longThinking,
+              modelOverride: source.optimizerModel === null ? null : { ...source.optimizerModel },
+              injectContext: source.injectContext,
+              images: sourceAttachments.images,
+              files: sourceAttachments.files,
+            }, job.controller.signal)
+            if (optimizeJobs.get(activeSessionId) !== job) return
+            outcome = { type: 'result', result }
+          } catch (error) {
+            if (optimizeJobs.get(activeSessionId) !== job) return
+            outcome = { type: 'error', error }
+          }
+          if (optimizeJobs.get(activeSessionId) !== job) return
+          job.outcome = outcome
+          job.state = 'settled'
+          notifyOptimizeJob(activeSessionId)
+        })()
+      }, [loading, optimizePrompt, readDraftAttachments, t, showFeedback, resetFeedback, syncJob])
 
       if (!prefs.showButton) return null
 
@@ -654,29 +858,37 @@ window.__ModuleLoader__.load({
         className: 'dsh-prompt-optimizer-root',
         'data-prompt-optimizer': '',
         'data-loading': loading ? 'true' : 'false',
+        onMouseEnter: () => { setHovering(true) },
+        onMouseLeave: () => { setHovering(false) },
       },
         h('style', null, styles),
-        feedback === undefined ? null : h('div', {
+        feedback.phase === 'hidden' ? null : h('div', {
           className: 'dsh-prompt-optimizer-feedback',
           'data-level': feedback.level,
+          'data-closing': feedback.phase === 'closing' ? 'true' : undefined,
           role: feedback.level === 'error' ? 'alert' : 'status',
           'aria-live': feedback.level === 'error' ? 'assertive' : 'polite',
+          'aria-hidden': feedback.phase === 'closing' ? 'true' : undefined,
+          onAnimationEnd: handleFeedbackAnimationEnd,
         }, feedback.text),
         h('button', {
           type: 'button',
           className: 'dsh-prompt-optimizer-button',
           'aria-label': accessibleLabel,
-          'aria-description': !loading && !blocked ? t('hintReady') : undefined,
+          'aria-description': loading ? t('busy') : !blocked ? t('hintReady') : undefined,
           'aria-busy': loading ? 'true' : undefined,
           'aria-disabled': !loading && blocked ? 'true' : undefined,
           'data-loading': loading ? 'true' : 'false',
           onMouseDown: event => event.preventDefault(),
           onClick,
         },
-        loading ? h(SpinnerIcon) : h(SparkleIcon),
-        loading ? h('span', { className: 'dsh-prompt-optimizer-label' }, t('busy')) : null,
-        loading ? h('span', { className: 'dsh-prompt-optimizer-cancel-hint' }, t('hintCancel')) : null),
-        !loading && prefs.showHint && feedback === undefined ? h('span', {
+        h(SparkleIcon, { loading })),
+        loading ? h('span', {
+          className: 'dsh-prompt-optimizer-hint',
+          'data-loading': 'true',
+          'aria-hidden': 'true',
+        }, hovering ? t('stop') : t('busy')) : null,
+        !loading && prefs.showHint && feedback.phase === 'hidden' ? h('span', {
           className: 'dsh-prompt-optimizer-hint',
           'aria-hidden': 'true',
         },
@@ -1181,6 +1393,7 @@ window.__ModuleLoader__.load({
         const disposeRemote = await ctx.remote.$mount(contribution)
         const ui = ctx.inject(['remote.promptOptimizer', 'slots', 'locale'], (scope) => {
           scope.effect(() => scope.locale.register(NS, { zh, en }))
+          scope.effect(() => () => { cancelAllOptimizeJobs() })
           const optimizePrompt = (request, signal) => scope.remote.promptOptimizer.optimize(request, signal)
           const readDraftAttachments = async (attachmentIds, parseFiles, signal) => {
             if (!Array.isArray(attachmentIds) || attachmentIds.length === 0) return { images: [], files: [] }
