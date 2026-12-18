@@ -112,7 +112,6 @@ window.__ModuleLoader__.load({
       'settings.hint.lengthWarning': '文字过长可能影响显示效果，建议保持简洁。',
       'settings.hint.reset': '恢复默认',
       'settings.hint.requiresButton': '请先开启“显示优化提示词按钮”。',
-      'settings.hint.requiresHover': '请先开启“悬停时显示文字”。',
     }
 
     const en = {
@@ -201,7 +200,6 @@ window.__ModuleLoader__.load({
       'settings.hint.lengthWarning': 'Very long text may display poorly. Keep it concise.',
       'settings.hint.reset': 'Reset to default',
       'settings.hint.requiresButton': 'Turn on “Show the optimize-prompt button” first.',
-      'settings.hint.requiresHover': 'Turn on “Show text on hover” first.',
     }
 
     // A direct, strict-shaped descriptor: the Host Gateway supplies SRC method
@@ -1522,11 +1520,11 @@ window.__ModuleLoader__.load({
       const id = useId()
       const hintInputRef = useRef(null)
       const hintInputId = `${id}-hint`
-      const hintTextEnabled = prefs.showButton && prefs.showHint
+      // The hint text is a saved preference of its own: turning off the idle
+      // hover hint must not lock its input. Only a hidden optimizer button
+      // (which removes every place the text could appear) disables editing.
+      const hintTextEditable = prefs.showButton
       const hintButtonNote = prefs.showButton ? '' : ` ${t('settings.hint.requiresButton')}`
-      const hintTextNote = prefs.showButton
-        ? (prefs.showHint ? '' : ` ${t('settings.hint.requiresHover')}`)
-        : ` ${t('settings.hint.requiresButton')}`
       const resizeHintInput = useCallback(() => {
         const field = hintInputRef.current
         if (field === null) return
@@ -1550,7 +1548,7 @@ window.__ModuleLoader__.load({
         })
         observer.observe(field)
         return () => { observer.disconnect() }
-      }, [prefs.hintText, hintTextEnabled, resizeHintInput])
+      }, [prefs.hintText, hintTextEditable, resizeHintInput])
       return h('div', { className: 'dsh-po-settings' },
         h('style', null, settingsStyles),
         h('header', { className: 'dsh-po-settings-header' },
@@ -1612,7 +1610,7 @@ window.__ModuleLoader__.load({
               h('div', { className: 'dsh-po-settings-row-text' },
                 h('label', { className: 'dsh-po-settings-row-title', htmlFor: hintInputId }, t('settings.hint.text')),
                 h('div', { className: 'dsh-po-settings-row-desc', id: `${id}-hint-desc` },
-                  `${t('settings.hint.textDescription')}${hintTextNote}`)),
+                  `${t('settings.hint.textDescription')}${hintButtonNote}`)),
               h('div', { className: 'dsh-po-hint-controls' },
                 h('textarea', {
                   ref: hintInputRef,
@@ -1621,7 +1619,7 @@ window.__ModuleLoader__.load({
                   rows: 1,
                   value: prefs.hintText,
                   placeholder: t('action'),
-                  disabled: !hintTextEnabled,
+                  disabled: !hintTextEditable,
                   'aria-describedby': `${id}-hint-desc ${id}-hint-note`,
                   onChange: event => preferences.update({ hintText: event.target.value }),
                 }),
@@ -1630,7 +1628,7 @@ window.__ModuleLoader__.load({
                   h('button', {
                     type: 'button',
                     className: 'dsh-po-reset',
-                    disabled: prefs.hintText === '' || !hintTextEnabled,
+                    disabled: prefs.hintText === '' || !hintTextEditable,
                     onClick: () => preferences.update({ hintText: '' }),
                   }, t('settings.hint.reset'))))))))
     }

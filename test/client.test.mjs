@@ -100,8 +100,10 @@ function createFakeReact() {
       }
       return [instance.hooks[index].value, setState]
     },
-    useSyncExternalStore(_subscribe, getSnapshot) {
-      return getSnapshot()
+    useSyncExternalStore(subscribe, getSnapshot) {
+      const value = getSnapshot()
+      useEffect(() => subscribe(() => { scheduleRender() }), [subscribe])
+      return value
     },
   }
 
@@ -146,6 +148,12 @@ function findElement(node, predicate) {
 
 function byClass(name) {
   return node => node.props?.className === name
+}
+
+function findSettingsSwitch(tree, title) {
+  return findElement(tree, node => typeof node.type === 'function'
+    && node.type.name === 'SettingsSwitchRow'
+    && node.props?.title === title)
 }
 
 async function settle() {
@@ -205,6 +213,7 @@ async function createClientHarness(options = {}) {
   vm.runInContext(clientSource, sandbox)
 
   let OptimizePromptButton
+  let PromptOptimizerSettings
   const scope = {
     effect(effect) { effect() },
     get(name) { return services[name] },
@@ -215,6 +224,7 @@ async function createClientHarness(options = {}) {
       register(entry, component) {
         slotRegistrations.push({ entry, component })
         if (entry.name === 'conversation.input.activity') OptimizePromptButton = component
+        if (entry.name === 'settings.section') PromptOptimizerSettings = component
         return () => {}
       },
     },
@@ -224,14 +234,19 @@ async function createClientHarness(options = {}) {
     async inject(_names, callback) { callback(scope) },
   })
   assert.equal(typeof OptimizePromptButton, 'function')
+  assert.equal(typeof PromptOptimizerSettings, 'function')
 
   return {
     mount(props) {
       return react.mount(OptimizePromptButton, props)
     },
+    mountSettings(props) {
+      return react.mount(PromptOptimizerSettings, props)
+    },
     unmount: react.unmount,
     getTree: react.getTree,
     scope,
+    storage,
     services,
     contextMenus,
     menuRegistrations,
@@ -270,6 +285,13 @@ function createProps(optimize) {
     optimizePrompt(request, signal) { return optimize(request, signal) },
     readDraftAttachments: async () => ({ images: [], files: [] }),
     t: key => key,
+  }
+}
+
+function createSettingsProps() {
+  return {
+    t: key => key,
+    loadModelCatalog: async () => ({ groups: [], failureCount: 0 }),
   }
 }
 
@@ -532,6 +554,113 @@ test('loading status stays visible when the idle hover hint is turned off', asyn
   await settle()
   assert.equal(capturedSignal.aborted, true)
   assert.equal(findElement(harness.getTree(), byClass('dsh-prompt-optimizer-hint')), undefined)
+})
+
+test('hint text stays editable when the hover hint is off and its edits persist', async () => {
+  const key = 'dsh.prompt-optimizer.preferences.v1'
+  const harness = await createClientHarness({
+    storage: { [key]: JSON.stringify({ showHint: false, hintText: '旧提示' }) },
+  })
+  harness.mountSettings(createSettingsProps())
+  await settle()
+
+  const hintSwitch = () => findSettingsSwitch(harness.getTree(), 'settings.hint.showHint')
+  assert.equal(hintSwitch().props.checked, false)
+  assert.equal(hintSwitch().props.disabled, false)
+  let textarea = findElement(harness.getTree(), byClass('dsh-po-hint-input'))
+  assert.ok(textarea)
+  assert.equal(textarea.props.value, '旧提示')
+  assert.equal(textarea.props.disabled, false, 'turning off the hover hint must not lock its text input')
+  let reset = findElement(harness.getTree(), byClass('dsh-po-reset'))
+  assert.equal(reset.props.disabled, false, 'the saved text can still be reset while the hover hint is off')
+
+  textarea.props.onChange({ target: { value: '帮我优化' } })
+  await settle()
+  textarea = findElement(harness.getTree(), byClass('dsh-po-hint-input'))
+  assert.equal(textarea.props.value, '帮我优化')
+  assert.equal(textarea.props.disabled, false)
+  assert.equal(hintSwitch().props.checked, false, 'editing the text must not enable the hover hint')
+  assert.deepEqual(
+    { showHint: JSON.parse(harness.storage.get(key)).showHint, hintText: JSON.parse(harness.storage.get(key)).hintText },
+    { showHint: false, hintText: '帮我优化' },
+  )
+  assert.equal(findElement(harness.getTree(), byClass('dsh-po-reset')).props.disabled, false)
+
+  findElement(harness.getTree(), byClass('dsh-po-reset')).props.onClick()
+  await settle()
+  textarea = findElement(harness.getTree(), byClass('dsh-po-hint-input'))
+  assert.equal(textarea.props.value, '')
+  assert.equal(textarea.props.disabled, false)
+  reset = findElement(harness.getTree(), byClass('dsh-po-reset'))
+  assert.equal(reset.props.disabled, true)
+  assert.equal(JSON.parse(harness.storage.get(key)).hintText, '')
+  assert.equal(JSON.parse(harness.storage.get(key)).showHint, false)
+
+  textarea.props.onChange({ target: { value: '恢复自定义' } })
+  await settle()
+  assert.equal(JSON.parse(harness.storage.get(key)).hintText, '恢复自定义')
+})
+
+test('toggling the hover hint leaves the hint text editable and only changes idle hover display', async () => {
+  const key = 'dsh.prompt-optimizer.preferences.v1'
+  const harness = await createClientHarness({
+    storage: { [key]: JSON.stringify({ showHint: true, hintText: '我的提示' }) },
+  })
+  harness.mountSettings(createSettingsProps())
+  await settle()
+
+  const hintSwitch = () => findSettingsSwitch(harness.getTree(), 'settings.hint.showHint')
+  assert.equal(hintSwitch().props.checked, true)
+  let textarea = findElement(harness.getTree(), byClass('dsh-po-hint-input'))
+  assert.equal(textarea.props.disabled, false)
+
+  hintSwitch().props.onChange(false)
+  await settle()
+  assert.equal(hintSwitch().props.checked, false)
+  assert.equal(JSON.parse(harness.storage.get(key)).showHint, false)
+  textarea = findElement(harness.getTree(), byClass('dsh-po-hint-input'))
+  assert.equal(textarea.props.disabled, false, 'switching the hover hint off must not lock its text input')
+  assert.equal(textarea.props.value, '我的提示')
+  assert.equal(findElement(harness.getTree(), byClass('dsh-po-reset')).props.disabled, false)
+
+  textarea.props.onChange({ target: { value: '关闭时也能改' } })
+  await settle()
+  assert.equal(JSON.parse(harness.storage.get(key)).hintText, '关闭时也能改')
+  assert.equal(JSON.parse(harness.storage.get(key)).showHint, false)
+  textarea = findElement(harness.getTree(), byClass('dsh-po-hint-input'))
+  assert.equal(textarea.props.disabled, false)
+  assert.equal(textarea.props.value, '关闭时也能改')
+
+  harness.unmount()
+  harness.mount(createProps(async () => ({ ok: true, value: { ok: true, text: '不会用到' } })))
+  await settle()
+  assert.equal(
+    findElement(harness.getTree(), byClass('dsh-prompt-optimizer-hint')),
+    undefined,
+    'the idle hover hint stays hidden while the switch is off',
+  )
+
+  harness.unmount()
+  harness.mountSettings(createSettingsProps())
+  await settle()
+  assert.equal(hintSwitch().props.checked, false)
+  textarea = findElement(harness.getTree(), byClass('dsh-po-hint-input'))
+  assert.equal(textarea.props.value, '关闭时也能改')
+  assert.equal(textarea.props.disabled, false)
+
+  hintSwitch().props.onChange(true)
+  await settle()
+  assert.equal(hintSwitch().props.checked, true)
+  assert.equal(JSON.parse(harness.storage.get(key)).hintText, '关闭时也能改')
+  assert.equal(findElement(harness.getTree(), byClass('dsh-po-hint-input')).props.disabled, false)
+
+  harness.unmount()
+  harness.mount(createProps(async () => ({ ok: true, value: { ok: true, text: '不会用到' } })))
+  await settle()
+  const idleHint = findElement(harness.getTree(), byClass('dsh-prompt-optimizer-hint'))
+  assert.ok(idleHint, 'the idle hover hint returns when its switch is turned back on')
+  assert.equal(idleHint.props['data-loading'], undefined)
+  assert.equal(idleHint.props.children[0].props.children, '关闭时也能改')
 })
 
 test('a new optimization replaces a result bubble and the next result starts a fresh dismissal cycle', async () => {

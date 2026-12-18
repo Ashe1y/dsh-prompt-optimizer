@@ -1,6 +1,6 @@
 {
   "name": "@ashe1y/dsh-prompt-optimizer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Optimize the current composer prompt with the selected model, including attached images and locally extracted file content when requested.",
   "license": "MIT",
   "type": "module",
