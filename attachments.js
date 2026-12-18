@@ -3,7 +3,7 @@
  *
  * Only bytes already read by the Host are passed here. Nothing in this module
  * sends data to a model or performs network access. Office and PDF parsing
- * uses officeparser with OCR disabled: text and tables are extracted locally;
+ * uses the vendored officeparser slim bundle with OCR disabled: text and tables are extracted locally;
  * embedded images, charts, and image-only pages are reported as unparsed
  * visual content rather than silently treated as understood.
  */
@@ -282,7 +282,7 @@ function parseErrorText(error) {
 async function extractDocument(name, format, bytes, signal) {
   let OfficeParser
   try {
-    ({ OfficeParser } = await import('officeparser'))
+    ({ OfficeParser } = await import('./vendor/officeparser.browser.slim.mjs'))
   } catch (error) {
     throw attachmentError('attachment-unavailable', `The local document parser could not be loaded: ${parseErrorText(error)}`)
   }
