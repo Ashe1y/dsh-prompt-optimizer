@@ -2,6 +2,10 @@
 
 在 DeepSeek Harness 输入框的**模型选择框与发送按钮之间**增加一个优化提示词图标按钮。默认只显示星芒图标，鼠标移入（或键盘聚焦）时显示“优化提示词”。
 
+## 安装
+
+在 DeepSeek Harness 的 **插件 → 添加插件** 中输入 `ez-dsh-prompt-optimizer`，点击 **安装**，再点击 **立即启用**。要求 DeepSeek Harness `0.3.0-rc.2` 或更高版本。
+
 ## 使用
 
 1. 在输入框里写下提示词。
@@ -59,6 +63,8 @@
 - 该按钮占用输入框的唯一活动槽位；如果启用了同样使用该槽位的插件（例如语音输入），两者不能同时显示。
 
 ## Prompt optimizer
+
+Install from **Plugins → Add plugin** by entering `ez-dsh-prompt-optimizer` and choosing **Install**; then enable the plugin. Requires DeepSeek Harness 0.3.0-rc.2 or newer.
 
 English behavior note: While an optimization is in flight, the sparkle logo stays in place: the large star turns into a hollow outline, and a clipped highlight fills one full quarter of the silhouette from tip to center at a time, clockwise from the top corner, in a half-second loop (about 125ms per corner; each light eases in from 0 to 100% white and fades through a 100% → 75% → 50% → 0% trail), without scaling. The small star keeps its original solid fill and eases into a spin around its own centre: about one second per turn (slightly quicker than the earlier 1.2-second spin), then decelerates to a stop for about half a second before accelerating into the next turn. A status bubble reads “Optimizing…”. Hovering the logo switches the bubble to “Stop optimizing”, and clicking the logo again cancels the optimization. Switching to another conversation detaches only the progress UI and does not cancel the request. Returning to the original conversation restores the in-progress state and lets you cancel it, and a result that settled while you were away is validated against the original conversation's current draft, model, attachments, and settings before it replaces the draft.
 

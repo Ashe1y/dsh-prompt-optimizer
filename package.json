@@ -1,16 +1,30 @@
 {
-  "name": "@ashe1y/dsh-prompt-optimizer",
+  "name": "ez-dsh-prompt-optimizer",
   "version": "1.0.1",
   "description": "Optimize the current composer prompt with the selected model, including attached images and locally extracted file content when requested.",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "deepseek",
+    "prompt-optimizer",
+    "prompt",
+    "optimizer",
+    "composer",
+    "plugin"
+  ],
   "license": "MIT",
   "type": "module",
-  "homepage": "https://github.com/Ashe1y/dsh-prompt-optimizer#readme",
+  "homepage": "https://github.com/Ashe1y/ez-dsh-prompt-optimizer#readme",
   "bugs": {
-    "url": "https://github.com/Ashe1y/dsh-prompt-optimizer/issues"
+    "url": "https://github.com/Ashe1y/ez-dsh-prompt-optimizer/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Ashe1y/dsh-prompt-optimizer.git"
+    "url": "git+https://github.com/Ashe1y/ez-dsh-prompt-optimizer.git"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/"
   },
   "exports": {
     ".": "./index.js",
